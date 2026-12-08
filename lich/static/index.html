@@ -1544,13 +1544,15 @@ function fileChip(path) {
 function callArgsBlock(r) {
   const a = r.args || {};
   // Show the useful part of the call: file contents for writes, edits as old/new.
-  if (a.file_text) return el("details", {}, el("summary", { text: `file content (${a.file_text.split("\n").length} lines)` }), el("pre", { class: "mono", text: a.file_text }));
-  if (a.old_str != null || a.new_str != null)
+  const body = a.file_text ?? (r.tool === "write_file" ? a.content : null);
+  if (typeof body === "string") return el("details", {}, el("summary", { text: `file content (${body.split("\n").length} lines)` }), el("pre", { class: "mono", text: body }));
+  const oldT = a.old_str ?? (r.tool === "edit_file" ? a.old : null), newT = a.new_str ?? (r.tool === "edit_file" ? a.new : null);
+  if (oldT != null || newT != null)
     return el("details", {}, el("summary", { text: "edit" }),
-      el("pre", { class: "mono", style: "border-color:var(--bad-line)", text: a.old_str || "" }),
-      el("pre", { class: "mono", style: "border-color:var(--ok-line)", text: a.new_str || "" }));
-  const rest = Object.fromEntries(Object.entries(a).filter(([k]) => !["command", "path"].includes(k)));
-  if (Object.keys(rest).length && r.tool !== "terminal")
+      el("pre", { class: "mono", style: "border-color:var(--bad-line)", text: oldT || "" }),
+      el("pre", { class: "mono", style: "border-color:var(--ok-line)", text: newT || "" }));
+  const rest = Object.fromEntries(Object.entries(a).filter(([k]) => !["command", "path", "pattern"].includes(k)));
+  if (Object.keys(rest).length && !TERMINAL_TOOLS.includes(r.tool))
     return el("details", {}, el("summary", { text: "arguments" }), el("pre", { class: "mono", text: JSON.stringify(rest, null, 2) }));
   return null;
 }
@@ -1560,7 +1562,7 @@ function tookText(sec) {
   if (sec == null || !isFinite(sec) || sec < 0 || sec > 3 * 3600) return "";
   return sec < 1 ? "<1s" : duration(sec);
 }
-const TERMINAL_TOOLS = ["terminal", "execute_bash", "bash"];
+const TERMINAL_TOOLS = ["terminal", "execute_bash", "bash", "run"];
 // Terminal output as a person reads it (mirrors chat.clean_terminal on the server).
 function cleanTerm(raw) {
   let exit = null;
@@ -1703,7 +1705,7 @@ function setAnim(slot, kind) {
 function toolAnim(summary) {
   if (/^\$ /.test(summary || "")) return "term";
   if (/^(create|str_replace|insert|edit|write|undo_edit)\b/.test(summary || "")) return "doc";
-  if (/^view\b/.test(summary || "")) return "scan";
+  if (/^(view|search)\b/.test(summary || "")) return "scan";
   return "gear";
 }
 
@@ -2687,6 +2689,13 @@ function settingInput(f) {
     box.onchange = () => editSetting(f, box.checked);
     return el("label", { class: "sinput", style: "display:flex;gap:8px;align-items:center;margin:0" }, box, el("span", { class: "dim", text: "on" }));
   }
+  if (f.type === "choice") {
+    const sel = el("select", { class: "sinput" });
+    for (const c of f.choices) sel.append(el("option", { value: c, text: c }));
+    sel.value = v;
+    sel.onchange = () => editSetting(f, sel.value);
+    return sel;
+  }
   if (f.type === "optbool") {
     const sel = el("select", { class: "sinput" });
     for (const [val, label] of [["", "model default"], ["true", "on"], ["false", "off"]]) sel.append(el("option", { value: val, text: label }));
@@ -2694,11 +2703,11 @@ function settingInput(f) {
     sel.onchange = () => editSetting(f, sel.value === "" ? null : sel.value === "true");
     return sel;
   }
-  const num = f.type !== "str";
+  const num = f.type !== "str" && f.type !== "optstr";
   const input = el("input", { class: "sinput mono", spellcheck: "false", autocomplete: "off",
     ...(num ? { type: "number", step: f.type.endsWith("float") ? "any" : "1" } : { type: "text" }),
     ...(f.min != null ? { min: f.min } : {}), ...(f.max != null ? { max: f.max } : {}),
-    ...(f.type.startsWith("opt") ? { placeholder: "model default" } : {}) });
+    ...(f.type.startsWith("opt") ? { placeholder: f.type === "optstr" ? "(not set)" : "model default" } : {}) });
   input.value = v == null ? "" : v;
   if (f.key === "model" && S.set.data.models.length) {
     input.setAttribute("list", "st-models");
@@ -2717,8 +2726,8 @@ function settingInput(f) {
 }
 function renderSettings() {
   const d = S.set.data; if (!d || S.view !== "settings") return;
-  $("#st-path").textContent = d.overrides_path.split("/").pop();
-  $("#st-config").textContent = (d.config_path || "the defaults").split("/").pop();
+  $("#st-path").textContent = d.overrides_path.split(/[\\/]/).pop();
+  $("#st-config").textContent = (d.config_path || "the defaults").split(/[\\/]/).pop();
   $("#st-running").textContent = d.running ? "A run is going now: it keeps the settings it started with." : "";
   const groups = new Map();
   for (const f of d.fields) { if (!groups.has(f.group)) groups.set(f.group, []); groups.get(f.group).push(f); }

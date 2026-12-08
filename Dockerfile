@@ -16,7 +16,7 @@ WORKDIR /app
 COPY pyproject.toml ./
 RUN --mount=type=cache,target=/root/.cache/pip \
     mkdir lich && touch lich/__init__.py \
-    && pip install . \
+    && pip install ".[openhands]" \
     && rm -rf lich build
 
 # 2. Lich's own code: a few seconds, rebuilt on every code change.

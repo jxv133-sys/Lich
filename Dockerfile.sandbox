@@ -1,0 +1,27 @@
+# The lite engine's sandbox (engine = "lite", backend = "docker"): Rust and
+# Python toolchains and nothing else. About 1.5 GB, versus ~6 GB for the
+# OpenHands agent-server image.
+#
+#   docker build -f Dockerfile.sandbox -t lich-sandbox:latest .
+#
+# (docker compose builds it too: see the "sandbox" service.)
+FROM rust:1-slim-bookworm
+
+# gcc-mingw-w64 + the windows-gnu target: build Windows .exe files from Linux
+# (for later Windows test runs).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+       build-essential pkg-config libssl-dev git ca-certificates curl \
+       python3 python3-pip python3-venv python3-dev \
+       gcc-mingw-w64-x86-64 \
+    && rm -rf /var/lib/apt/lists/* \
+    && rustup component add clippy rustfmt \
+    && rustup target add x86_64-pc-windows-gnu
+
+# Rust lives in /usr/local/cargo; a login shell (how every command runs)
+# must still find it.
+RUN printf 'export PATH=/usr/local/cargo/bin:$PATH\nexport CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup\n' \
+    > /etc/profile.d/rust.sh
+
+WORKDIR /workspace/project
+CMD ["sleep", "infinity"]

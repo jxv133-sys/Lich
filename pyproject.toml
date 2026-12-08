@@ -3,13 +3,16 @@ name = "lich"
 version = "0.1.0"
 description = "Lich: runs a coding agent on your local model, overnight if you like, and only believes real checks"
 requires-python = ">=3.12"
-dependencies = [
+# The lite engine needs nothing outside Python's standard library.
+dependencies = []
+
+[project.optional-dependencies]
+# engine = "openhands": the OpenHands SDK (large). pip install ".[openhands]"
+openhands = [
     "openhands-sdk",
     "openhands-tools",
     "openhands-workspace",
 ]
-
-[project.optional-dependencies]
 dev = ["pytest"]
 
 [project.scripts]

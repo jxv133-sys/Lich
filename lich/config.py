@@ -36,7 +36,20 @@ class Settings:
     top_p: float | None = None
     top_k: int | None = None
     presence_penalty: float = 0.0
-    # Sandbox
+    # Which agent does the work: "openhands" (the OpenHands SDK in its
+    # agent-server container) or "lite" (Lich's own small agent loop, see
+    # harness.py), and, for lite, where its commands run: "docker" (a plain
+    # container from sandbox_image), "wsl" (a WSL distro on Windows) or
+    # "local" (no isolation; development only).
+    engine: str = "openhands"
+    backend: str = "docker"
+    sandbox_image: str = "lich-sandbox:latest"
+    wsl_distro: str = "lich-sandbox"
+    wsl_user: str = "agent"
+    wsl_projects_mount: str = "/lich/projects"  # where the sandbox's /etc/fstab mounts the projects folder
+    wsl_base: str = ""         # exported clean distro (.tar); set it to start every run from a fresh copy
+    wsl_install_dir: str = ""  # where that copy is unpacked (default: next to the .tar)
+    # Sandbox (engine = "openhands")
     server_image: str = "ghcr.io/openhands/agent-server:latest-python"
     iterations_per_turn: int = 40
     setup_timeout: int = 1800
@@ -83,3 +96,7 @@ class Settings:
             if key not in limit_names:
                 raise ValueError(f"unknown limit {key!r} in {source}")
             setattr(self.limits, key, value)
+        if self.engine not in ("openhands", "lite"):
+            raise ValueError(f"engine must be \"openhands\" or \"lite\", not {self.engine!r} (in {source})")
+        if self.backend not in ("docker", "wsl", "local"):
+            raise ValueError(f"backend must be \"docker\", \"wsl\" or \"local\", not {self.backend!r} (in {source})")

@@ -22,7 +22,7 @@ OUTPUT_LIMIT = 6000
 ARG_LIMIT = 6000
 
 
-TERMINAL_TOOLS = ("terminal", "execute_bash", "bash")
+TERMINAL_TOOLS = ("terminal", "execute_bash", "bash", "run")  # "run": the lite engine
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]")
 _META_RE = re.compile(r"^\[(?:Current working directory|Python interpreter|Command finished with exit code|"
                       r"The command completed|The command has no new output)[^\n]*\]\s*$")
@@ -85,8 +85,15 @@ def _action_args(action) -> dict:
 
 def summarize_call(tool: str, args: dict) -> str:
     """One line describing a tool call: `$ cargo build`, `create src/main.rs`..."""
-    if "command" in args and tool in ("terminal", "execute_bash", "bash"):
+    if "command" in args and tool in TERMINAL_TOOLS:
         return f"$ {args['command']}"
+    lite = {"read_file": "view", "write_file": "write", "edit_file": "edit"}  # the lite engine's tools
+    if tool in lite and "path" in args:
+        return f"{lite[tool]} {args['path']}"
+    if tool == "search":
+        return f"search {args.get('pattern', '')}" + (f" in {args['path']}" if args.get("path") else "")
+    if tool == "run_check":
+        return "run the milestone check"
     if "path" in args:
         return f"{args.get('command', 'edit')} {args['path']}"
     if tool == "finish":

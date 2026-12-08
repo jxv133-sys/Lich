@@ -11,6 +11,7 @@ from __future__ import annotations
 import shlex
 import threading
 import time
+from contextlib import ExitStack
 from collections.abc import Callable
 from pathlib import Path
 
@@ -201,7 +202,8 @@ class Supervisor:
 
     # --- main loop --------------------------------------------------------
 
-    def run(self) -> bool:
+    def _openhands(self):
+        """(agent, workspace context manager, mount point) for engine = openhands."""
         from pydantic import SecretStr
 
         from openhands.sdk import LLM
@@ -225,19 +227,42 @@ class Supervisor:
             stream=s.stream,  # token deltas for the live view in the web UI's chat
         )
         agent = get_default_agent(llm=llm, cli_mode=True)
+        mount_source = host_path(str(self.project_dir))
+        self.log.say(f"Starting sandbox ({s.server_image}), mounting {mount_source} at {PROJECT_DIR}")
+        workspace = DockerWorkspace(server_image=s.server_image, working_dir=PROJECT_DIR,
+                                    volumes=[f"{mount_source}:{PROJECT_DIR}"])
+        return agent, workspace, PROJECT_DIR
 
+    def _lite(self):
+        """(agent, back end context manager, mount point) for engine = lite."""
+        from .backends import open_backend
+        from .harness import LiteAgent
+
+        s = self.settings
+        backend = open_backend(s, self.project_dir, host_path)
+        where = {"docker": f"a container from {s.sandbox_image}", "wsl": f"the WSL distro {s.wsl_distro}"
+                 + (" (fresh copy)" if s.wsl_base else ""), "local": "this machine (no isolation)"}[s.backend]
+        self.log.say(f"Lite engine: commands run in {where}; the project is at {backend.mount_point} there.")
+        return LiteAgent(s), backend, backend.mount_point
+
+    def run(self) -> bool:
+        s = self.settings
         if not self.contract.pending() and not s.final_review:
             self.log.say("All milestones are already done.")
             return True
+        try:
+            agent, context, mount = self._lite() if s.engine == "lite" else self._openhands()
+        except (RuntimeError, ValueError) as exc:
+            self._infra(SandboxError(str(exc)))
+            return False
 
-        mount_source = host_path(str(self.project_dir))
-        self.log.say(f"Starting sandbox ({s.server_image}), mounting {mount_source} at {PROJECT_DIR}")
-        with DockerWorkspace(
-            server_image=s.server_image,
-            working_dir=PROJECT_DIR,
-            volumes=[f"{mount_source}:{PROJECT_DIR}"],
-        ) as workspace:
-            sandbox = self.sandbox = Sandbox(workspace, self.project_dir, PROJECT_DIR, setup_timeout=s.setup_timeout)
+        with ExitStack() as stack:
+            try:
+                workspace = stack.enter_context(context)
+            except Exception as exc:  # image missing, distro broken, docker down...
+                self._infra(SandboxError(f"could not start the sandbox: {type(exc).__name__}: {exc}"))
+                return False
+            sandbox = self.sandbox = Sandbox(workspace, self.project_dir, mount, setup_timeout=s.setup_timeout)
             try:
                 self._check_stop()
                 self._prepare(sandbox)
@@ -405,9 +430,23 @@ class Supervisor:
                        unchecked=unchecked, regressions=len(report["regressions"]), added=report["added"],
                        error=report["error"])
 
-    def _run_milestone(self, sandbox: Sandbox, agent, milestone: Milestone) -> None:
+    def _conversation_for(self, sandbox: Sandbox, agent, collector: TurnCollector, milestone: Milestone, baseline):
+        """A fresh conversation with the configured engine."""
+        s = self.settings
+        if s.engine == "lite":
+            from .harness import LiteConversation
+            from .tools import Tools
+
+            tools = Tools(self.project_dir, sandbox, sandbox.mount_point,
+                          check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout)
+            return LiteConversation(agent, tools, callbacks=[collector.on_event],
+                                    max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point)
         from openhands.sdk import Conversation
 
+        return Conversation(agent=agent, workspace=sandbox.workspace, callbacks=[collector.on_event],
+                            max_iteration_per_run=s.iterations_per_turn, stuck_detection=True)
+
+    def _run_milestone(self, sandbox: Sandbox, agent, milestone: Milestone) -> None:
         n = self.contract.index_of(milestone)
         total = len(self.contract.milestones)
         limits = self.settings.limits
@@ -434,16 +473,10 @@ class Supervisor:
             )
             collector = TurnCollector(on_activity=self._activity)
             collector.seen = seen
-            conversation = Conversation(
-                agent=agent,
-                workspace=sandbox.workspace,
-                callbacks=[collector.on_event],
-                max_iteration_per_run=self.settings.iterations_per_turn,
-                stuck_detection=True,
-            )
+            conversation = self._conversation_for(sandbox, agent, collector, milestone, baseline)
             self._conversation = conversation
             notes = self._read_notes() if self.settings.notes else None  # fresh each conversation
-            message = milestone_prompt(self.contract, milestone, handoff, notes=notes,
+            message = milestone_prompt(self.contract, milestone, handoff, notes=notes, where=sandbox.mount_point,
                                        tree=progress.file_tree(self.project_dir, limit=60))
             try:
                 while True:  # one iteration per turn
@@ -738,6 +771,9 @@ def _token_usage(conversation) -> dict:
     calculating context usage"), read from the agent's own LLM ("agent"), not
     the combined total, whose last call may be the history summarizer's.
     """
+    usage = getattr(conversation, "token_usage", None)
+    if callable(usage):  # the lite engine counts tokens itself (Ollama reports them per call)
+        return usage()
     try:
         stats = conversation.conversation_stats
         combined = stats.get_combined_metrics().accumulated_token_usage

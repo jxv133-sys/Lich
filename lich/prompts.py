@@ -31,7 +31,7 @@ def notes_section(notes: str) -> str:
 
 
 def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = "", notes: str | None = None,
-                     tree: str = "") -> str:
+                     tree: str = "", where: str = PROJECT_DIR) -> str:
     """`notes`: AGENTS.md's text ("" if missing), or None when project notes are turned off.
     `tree`: the project's file list, so the agent needn't explore to orient itself."""
     n = contract.index_of(milestone)
@@ -40,7 +40,7 @@ def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = ""
     done_text = "\n".join(f"- {m.title}" for m in done) if done else "- (nothing yet, this is the first milestone)"
     guidance = "\n".join(f"- {note}" for note in milestone.notes)
     parts = [
-        f"You are working on a project in `{PROJECT_DIR}`.",
+        f"You are working on a project in `{where}`.",
         f"Overall goal of the project: {contract.goal}",
         f"Milestones already completed (do not redo them):\n{done_text}",
         *([notes_section(notes)] if notes is not None else []),
@@ -53,7 +53,7 @@ def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = ""
         parts.append(f"Guidance from the user:\n{guidance}")
     parts.append(
         "This milestone is done when this command exits successfully, run from "
-        f"`{PROJECT_DIR}`:\n```\n{milestone.check}\n```"
+        f"`{where}`:\n```\n{milestone.check}\n```"
     )
     parts.append(
         "Rules:\n"

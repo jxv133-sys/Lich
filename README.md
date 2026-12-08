@@ -1,10 +1,14 @@
 # Lich
 
-Babysits an [OpenHands](https://github.com/OpenHands/software-agent-sdk) coding
-agent running on a local Ollama model, so you don't have to.
+Runs a coding agent on your local Ollama model and babysits it, so you don't
+have to. Leave it running overnight; "done" is decided by real commands, never
+by the model's word.
 
-OpenHands does the actual work (reading files, running commands, iterating).
-Lich does what you were doing by hand:
+The agent does the actual work (reading files, running commands, iterating).
+It's either Lich's own **lite** agent (small, built for local models, no big
+dependencies) or the [OpenHands](https://github.com/OpenHands/software-agent-sdk)
+agent; see [Engines](#engines-lite-or-openhands). Lich does what you were doing
+by hand:
 
 | The agent... | Lich... |
 |---|---|
@@ -174,9 +178,56 @@ agent sandboxes it starts are normal sibling containers on the host (visible in
 mounts the right folder. Access to the Docker socket is effectively root access
 to the host; only run images you built.
 
+## Engines: lite or OpenHands
+
+`engine` in `lich.toml` (or on the settings page) picks the agent:
+
+- `openhands` (the default for now): the OpenHands agent in its agent-server
+  container, a ~6 GB image.
+- `lite`: Lich's own agent loop (`lich/harness.py`). Eight tools: `run`,
+  `read_file`, `write_file`, `edit_file`, `search`, `run_check`, `finish`,
+  `stuck`. Its commands run exactly the way checks run, every tool result is
+  capped, and old output is trimmed so the context stays small. Its thinking is
+  never sent back to the model. No dependencies outside Python itself.
+
+With `lite`, `backend` says where commands run:
+
+- `docker` (Linux server): a plain container from `lich-sandbox:latest` with
+  Rust and Python (~1.5 GB). Build it once: `docker compose build sandbox`.
+- `wsl` (everything on one Windows PC, see below).
+- `local`: this machine, no isolation. Development and tests only.
+
+Try the lite engine on a few projects next to OpenHands (the Stats tab shows
+turns, tokens and time) before switching for good.
+
+### Everything on one Windows PC (lite + WSL)
+
+No Linux server and no Docker: Lich runs on Windows next to Ollama, and the
+agent works in a WSL distro that can see nothing of Windows except the
+projects folder, and can't start Windows programs.
+
+1. Install Python 3.12+ for Windows, then in PowerShell:
+   ```powershell
+   git clone https://github.com/jxv133-sys/Lich; cd Lich
+   py -m pip install -e .
+   ```
+2. Create the sandbox distro (one time; Windows Home is fine):
+   ```powershell
+   wsl --install Debian --name lich-sandbox --no-launch
+   wsl -d lich-sandbox -u root -- bash "/mnt/c/path/to/Lich/scripts/wsl-sandbox-setup.sh" "C:\path\to\Lich\projects"
+   wsl --terminate lich-sandbox
+   wsl -d lich-sandbox -- ls /lich/projects    # your projects, nothing else of Windows
+   ```
+   Optional, a clean copy for every run: `wsl --export lich-sandbox C:\path\to\lich-sandbox.tar`,
+   then set `wsl_base` to that file.
+3. In `lich.toml`: `engine = "lite"`, `backend = "wsl"`,
+   `ollama_url = "http://localhost:11434"`.
+4. `lich web --projects projects` and open http://localhost:8765.
+
 ## Install without Docker
 
-Needs Python 3.12+ and Docker (for the agent sandbox).
+Needs Python 3.12+. The lite engine needs nothing else; the OpenHands engine
+needs Docker and `pip install -e '.[openhands]'`.
 
 ```bash
 cd lich

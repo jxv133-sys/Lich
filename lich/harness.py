@@ -1,0 +1,348 @@
+"""Lich's own agent loop (engine = "lite"): a small replacement for the
+OpenHands agent, built for local models with small context windows.
+
+    model reply --tool calls--> run each tool --results--> model reply ... until
+    the agent calls finish/stuck, answers in plain text, or hits the step cap.
+
+It talks to Ollama's /api/chat directly (streaming, native tool calling) and
+emits events shaped like the OpenHands SDK's (MessageEvent, ActionEvent,
+ObservationEvent, StreamingDeltaEvent, ...), so the supervisor's collector,
+live chat, loop guard, stagnation detection and stats work unchanged.
+
+`LiteConversation` has the slice of the SDK Conversation API the runner uses:
+send_message, run, interrupt, pause, close, state.execution_status, and
+token_usage().
+
+Keeping the context small (the model has ~34K tokens):
+  - the model's thinking is never sent back;
+  - old tool results are shrunk to a one-line stub once they're a few steps old;
+  - if it still doesn't fit, the oldest steps are dropped (in whole
+    call/result pairs), with a note saying so; the task message always stays.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Callable, Iterator
+
+from .ideas import ThinkSplitter, ollama_stream
+from .tools import END_TOOLS, Tools, tool_schemas
+
+SYSTEM_PROMPT = """You are a careful software engineer working alone on a project in a Linux sandbox.
+The project folder is {mount}; every path you use is relative to it.
+
+You work with tools, one small step at a time:
+- run: a shell command in a fresh shell in the project folder (the same way the check runs). Nothing you
+  `cd` into or `export` carries over to the next command: put it in the same command.
+- read_file / write_file / edit_file / search: work with files. Read a file before you edit it.
+- run_check: the check that decides whether this milestone is done.
+- finish: when the check passes. stuck: when several different approaches failed and you have no new idea.
+
+Read error output to the end and fix the first real error. Do not repeat a command whose result you
+already have unless you changed something. Keep replies short; let the tools do the work."""
+
+KEEP_FULL_RESULTS = 6       # the newest tool results stay whole
+STUB_CHARS = 160            # what an old result shrinks to
+CHARS_PER_TOKEN = 3.2       # rough, for budgeting
+
+
+# --- events (duck-typed like the SDK's; see collector.py and chat.py) ---------------
+
+@dataclass
+class TextContent:
+    text: str
+
+
+@dataclass
+class Message:
+    content: list
+    reasoning_content: str = ""
+
+
+@dataclass
+class MessageEvent:
+    source: str                 # "user" (the supervisor) or "agent"
+    llm_message: Message
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+
+class ToolAction:
+    """An action's arguments, readable like an SDK action (model_dump)."""
+
+    def __init__(self, **args):
+        self.__dict__.update(args)
+
+    def model_dump(self, exclude_none: bool = False) -> dict:
+        return {k: v for k, v in self.__dict__.items() if not (exclude_none and v is None)}
+
+
+class FinishAction(ToolAction):  # the collector recognises "finished" by this class name
+    pass
+
+
+@dataclass
+class ActionEvent:
+    tool_name: str
+    action: object
+    tool_call_id: str
+    thought: str = ""
+    reasoning_content: str = ""
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+
+@dataclass
+class Observation:
+    text: str
+    exit_code: int | None = None
+    error: bool = False
+
+
+@dataclass
+class ObservationEvent:
+    tool_name: str
+    observation: Observation
+    tool_call_id: str
+    action_id: str
+    id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+
+@dataclass
+class StreamingDeltaEvent:
+    content: str | None = None
+    reasoning_content: str | None = None
+
+
+@dataclass
+class ConversationErrorEvent:
+    code: str
+    detail: str
+
+
+@dataclass
+class AgentErrorEvent:
+    error: str
+
+
+@dataclass
+class _State:
+    execution_status: str = "idle"  # idle | running | finished | paused | stuck | error
+
+
+# --- the model ------------------------------------------------------------------------
+
+class LiteAgent:
+    """Model settings for the lite engine (the SDK's Agent equivalent)."""
+
+    def __init__(self, settings, stream: Callable[[str, dict, float], Iterator[dict]] | None = None):
+        self.settings = settings
+        self.stream = stream if stream is not None else ollama_stream
+
+    def options(self) -> dict:
+        s = self.settings
+        opts = {"temperature": s.temperature, "num_predict": s.max_output_tokens}
+        for key in ("top_p", "top_k"):
+            if getattr(s, key, None) is not None:
+                opts[key] = getattr(s, key)
+        if getattr(s, "presence_penalty", 0):
+            opts["presence_penalty"] = s.presence_penalty
+        return opts
+
+
+class LiteConversation:
+    def __init__(self, agent: LiteAgent, tools: Tools, callbacks=(), max_iteration_per_run: int = 40,
+                 stuck_detection: bool = True, mount_point: str = "/workspace/project"):
+        self.agent = agent
+        self.tools = tools
+        self.callbacks = list(callbacks)
+        self.max_steps = max_iteration_per_run
+        self.stuck_detection = stuck_detection
+        self.state = _State()
+        self.messages: list[dict] = []      # Ollama-format history, without the system prompt
+        self.system = SYSTEM_PROMPT.format(mount=mount_point)
+        self._stop = threading.Event()
+        self._ids = itertools.count(1)
+        self.usage = {"prompt": 0, "completion": 0, "context": 0}
+        self._recent: list[tuple[str, str]] = []  # (call, result) of the last steps, for stuck detection
+
+    # --- SDK-like API ---------------------------------------------------------
+
+    def send_message(self, text: str) -> None:
+        self.messages.append({"role": "user", "content": text})
+        self._emit(MessageEvent("user", Message([TextContent(text)])))
+
+    def interrupt(self) -> None:
+        self._stop.set()
+
+    pause = interrupt
+
+    def close(self) -> None:
+        self._stop.set()
+
+    def token_usage(self) -> dict:
+        return dict(self.usage)
+
+    def run(self) -> None:
+        self._stop.clear()
+        self.state.execution_status = "running"
+        try:
+            for _ in range(self.max_steps):
+                if self._stop.is_set():
+                    self.state.execution_status = "paused"
+                    return
+                ended = self._step()
+                if ended:
+                    return
+            self._emit(ConversationErrorEvent("MaxIterationsReached",
+                                              f"Stopped after the maximum iterations per turn ({self.max_steps})."))
+            self.state.execution_status = "paused"
+        except Exception as exc:
+            self.state.execution_status = "error"
+            self._emit(ConversationErrorEvent("LLMError", f"{type(exc).__name__}: {exc}"))
+            raise
+
+    # --- one model call and its tool calls ----------------------------------------
+
+    def _step(self) -> bool:
+        """Returns True when the turn is over."""
+        text, thinking, calls = self._ask_model()
+        if self._stop.is_set():
+            if text or thinking:
+                self.messages.append({"role": "assistant", "content": text})
+                self._emit(MessageEvent("agent", Message([TextContent(text or "(cut off)")], thinking)))
+            self.state.execution_status = "paused"
+            return True
+        if not calls:
+            self.messages.append({"role": "assistant", "content": text})
+            self._emit(MessageEvent("agent", Message([TextContent(text)], thinking)))
+            self.state.execution_status = "finished"
+            return True
+
+        parsed = [(fn.get("name", ""), _args(fn.get("arguments"))) for fn in (c.get("function") or {} for c in calls)]
+        self.messages.append({"role": "assistant", "content": text,
+                              "tool_calls": [{"function": {"name": n, "arguments": a}} for n, a in parsed]})
+        for i, (name, args) in enumerate(parsed):
+            call_id = f"call_{next(self._ids)}"
+            thought = text if i == 0 else ""
+            reasoning = thinking if i == 0 else ""
+            if name in END_TOOLS:
+                return self._end(name, args, call_id, thought, reasoning)
+            action = ActionEvent(name, ToolAction(**args), call_id, thought, reasoning)
+            self._emit(action)
+            result = self.tools.call(name, args)
+            self.messages.append({"role": "tool", "tool_name": name, "content": result.text})
+            self._emit(ObservationEvent(name, Observation(result.text, result.exit_code, result.error), call_id, action.id))
+            if self.stuck_detection and self._is_stuck(name, args, result.text):
+                self.state.execution_status = "stuck"
+                return True
+            if self._stop.is_set():
+                self.state.execution_status = "paused"
+                return True
+        return False
+
+    def _end(self, name, args, call_id, thought, reasoning) -> bool:
+        if name == "finish":
+            summary = str(args.get("summary") or args.get("message") or "done")
+            self._emit(ActionEvent("finish", FinishAction(message=summary), call_id, thought, reasoning))
+            self.messages.append({"role": "tool", "tool_name": "finish", "content": "ok"})
+            self.state.execution_status = "finished"
+            return True
+        text = ("STUCK: " + "\n".join(f"{k.capitalize()}: {str(args.get(k, '')).strip()}"
+                                      for k in ("tried", "found", "need") if str(args.get(k, "")).strip()))
+        self.messages.append({"role": "tool", "tool_name": "stuck", "content": "sent to the user"})
+        self._emit(MessageEvent("agent", Message([TextContent(text)], reasoning)))
+        self.state.execution_status = "finished"
+        return True
+
+    def _is_stuck(self, name: str, args: dict, result: str) -> bool:
+        """The same call with the same result three times in a row."""
+        self._recent.append((f"{name}:{json.dumps(args, sort_keys=True)}", result))
+        self._recent = self._recent[-3:]
+        return len(self._recent) == 3 and len(set(self._recent)) == 1
+
+    def _ask_model(self) -> tuple[str, str, list]:
+        s = self.agent.settings
+        payload = {
+            "model": s.model, "stream": True, "options": self.agent.options(),
+            "messages": [{"role": "system", "content": self.system}] + self._request_messages(),
+            "tools": tool_schemas(),
+        }
+        text, thinking, calls = "", "", []
+        splitter = ThinkSplitter()
+        gen = self.agent.stream(s.ollama_url, payload, s.llm_timeout)
+        try:
+            for chunk in gen:
+                if chunk.get("error"):
+                    raise RuntimeError(chunk["error"])
+                msg = chunk.get("message") or {}
+                pieces = [("thinking", msg["thinking"])] if msg.get("thinking") else []
+                if msg.get("content"):
+                    pieces += splitter.feed(msg["content"])
+                for kind, piece in pieces:
+                    if kind == "thinking":
+                        thinking += piece
+                        self._emit(StreamingDeltaEvent(None, piece))
+                    else:
+                        text += piece
+                        self._emit(StreamingDeltaEvent(piece, None))
+                calls += msg.get("tool_calls") or []
+                if chunk.get("done"):
+                    p, c = int(chunk.get("prompt_eval_count") or 0), int(chunk.get("eval_count") or 0)
+                    self.usage["prompt"] += p
+                    self.usage["completion"] += c
+                    self.usage["context"] = p + c
+                if self._stop.is_set():
+                    break
+        finally:
+            gen.close()  # stops Ollama generating if we left early
+        return text.strip(), thinking.strip(), calls
+
+    # --- context ---------------------------------------------------------------------
+
+    def _request_messages(self) -> list[dict]:
+        budget = int(self.agent.settings.max_input_tokens * CHARS_PER_TOKEN) - len(self.system)
+        msgs = [dict(m) for m in self.messages]
+        tool_idx = [i for i, m in enumerate(msgs) if m["role"] == "tool"]
+        for i in tool_idx[:-KEEP_FULL_RESULTS]:  # old results: a stub is enough, the agent saw them
+            content = msgs[i]["content"]
+            if len(content) > STUB_CHARS:
+                first = content.split("\n", 1)[0][:STUB_CHARS]
+                msgs[i]["content"] = f"{first}\n[older output trimmed; run it again if you need it]"
+        if _size(msgs) <= budget:
+            return msgs
+        # Still too big: drop the oldest steps, keeping the first message (the task).
+        head, rest = msgs[:1], msgs[1:]
+        dropped = 0
+        while rest and _size(head + rest) > budget:
+            rest.pop(0)
+            dropped += 1
+            while rest and rest[0]["role"] == "tool":  # never start with an orphaned result
+                rest.pop(0)
+                dropped += 1
+        note = {"role": "user", "content": f"({dropped} earlier messages were dropped to fit the context window. "
+                                           "The files on disk are current; read them if you need to.)"}
+        return head + [note] + rest
+
+    def _emit(self, event) -> None:
+        for cb in self.callbacks:
+            cb(event)
+
+
+def _args(raw) -> dict:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except ValueError:
+            return {}
+    return {}
+
+
+def _size(msgs: list[dict]) -> int:
+    return sum(len(m.get("content") or "") + len(json.dumps(m.get("tool_calls", ""))) for m in msgs)

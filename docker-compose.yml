@@ -38,3 +38,13 @@ services:
       - ./projects:/projects
       # This folder, read-only: goal.md and lich.toml.
       - .:/config:ro
+
+  # The lite engine's sandbox image (engine = "lite", backend = "docker").
+  # Not a running service: build it once with
+  #   docker compose build sandbox
+  sandbox:
+    build:
+      context: .
+      dockerfile: Dockerfile.sandbox
+    image: lich-sandbox:latest
+    profiles: ["build"]

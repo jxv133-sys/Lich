@@ -54,9 +54,29 @@ SCHEMA: list[dict] = [
          help="How long one model call may take before it counts as failed."),
     dict(key="stream", group="Model & Ollama", label="Stream replies", type="bool",
          help="Show the agent's reply as it's written. Turn off if your Ollama mishandles streaming with tool calls."),
+    # --- Engine
+    dict(key="engine", group="Engine", label="Agent engine", type="choice", choices=["openhands", "lite"],
+         help="openhands: the OpenHands agent in its agent-server container. lite: Lich's own small agent "
+              "(8 tools, built for small context windows), running in the back end below."),
+    dict(key="backend", group="Engine", label="Where commands run (lite)", type="choice", choices=["docker", "wsl", "local"],
+         help="docker: a container from the sandbox image. wsl: a WSL distro on Windows. local: this machine, "
+              "no isolation (development only)."),
+    dict(key="sandbox_image", group="Engine", label="Sandbox image (lite, docker)", type="str",
+         help="Docker image for the lite engine's sandbox; build it from Dockerfile.sandbox."),
+    dict(key="wsl_distro", group="Engine", label="WSL distro (lite, wsl)", type="str",
+         help="Name of the WSL sandbox distro (see scripts/wsl-sandbox-setup.sh)."),
+    dict(key="wsl_user", group="Engine", label="WSL user (lite, wsl)", type="str",
+         help="The unprivileged user commands run as inside the distro."),
+    dict(key="wsl_projects_mount", group="Engine", label="Projects folder inside WSL", type="str",
+         help="Where the distro's /etc/fstab mounts the projects folder."),
+    dict(key="wsl_base", group="Engine", label="Clean distro copy (.tar)", type="optstr",
+         help="An exported clean copy of the distro. If set, every run starts from a fresh copy of it. "
+              "Empty = keep using the same distro."),
+    dict(key="wsl_install_dir", group="Engine", label="Where the fresh copy goes", type="optstr",
+         help="Folder for the fresh copy. Empty = next to the .tar."),
+    dict(key="server_image", group="Engine", label="OpenHands sandbox image", type="str",
+         help="The OpenHands agent-server Docker image (engine = openhands)."),
     # --- Runs
-    dict(key="server_image", group="Runs", label="Sandbox image", type="str",
-         help="The OpenHands agent-server Docker image the agent works in."),
     dict(key="iterations_per_turn", group="Runs", label="Actions per turn", type="int", min=1, max=500,
          help="Tool calls the agent may make before the supervisor checks in."),
     dict(key="setup_timeout", group="Runs", label="Setup timeout (s)", type="int", min=10, max=36000,
@@ -117,8 +137,15 @@ def _get(settings: Settings, key: str):
 def coerce(field: dict, raw):
     """The value as its proper type, or ValueError with a message for the user."""
     t, label = field["type"], field["label"]
-    if t in ("optfloat", "optint", "optbool") and (raw is None or raw == ""):
+    if t in ("optfloat", "optint", "optbool", "optstr") and (raw is None or str(raw).strip() == ""):
         return None
+    if t == "optstr":
+        return str(raw).strip()
+    if t == "choice":
+        value = str(raw).strip()
+        if value not in field["choices"]:
+            raise ValueError(f"{label} must be one of: {', '.join(field['choices'])}")
+        return value
     if t in ("bool", "optbool"):
         if isinstance(raw, bool):
             return raw
