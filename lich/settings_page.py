@@ -1,10 +1,10 @@
 """The web UI's Settings page: what each setting means, its current value and
 where that value comes from, validation, and saving.
 
-supervisor.toml is often mounted read-only (Docker), so settings changed in
+lich.toml is often mounted read-only (Docker), so settings changed in
 the UI are saved to a separate overrides file of the same shape, applied on
-top of supervisor.toml (see Settings.load). Only values that differ from
-supervisor.toml (or the defaults) are written; "reset" deletes the file.
+top of lich.toml (see Settings.load). Only values that differ from
+lich.toml (or the defaults) are written; "reset" deletes the file.
 """
 
 from __future__ import annotations
@@ -17,7 +17,19 @@ from pathlib import Path
 from .config import Settings
 from .watchdog import Limits
 
-OVERRIDES_FILE = ".supervisor-settings.toml"
+OVERRIDES_FILE = ".lich-settings.toml"
+OLD_OVERRIDES_FILE = ".supervisor-settings.toml"  # before the rename to Lich
+
+
+def migrate_overrides(path: Path) -> None:
+    """Keep settings changed in the UI before the rename to Lich."""
+    path = Path(path)
+    old = path.with_name(OLD_OVERRIDES_FILE)
+    if path.name == OVERRIDES_FILE and not path.exists() and old.exists():
+        try:
+            old.rename(path)
+        except OSError:
+            pass
 
 # key, group, label, help, type, extra (min/max/step/choices)
 SCHEMA: list[dict] = [
@@ -171,7 +183,7 @@ def _toml_value(v) -> str:
 
 def save(config_path: Path | None, overrides_path: Path, values: dict) -> Settings:
     """Validate `values` ({key: raw}) and store those that differ from
-    supervisor.toml/defaults. Returns the new effective Settings."""
+    lich.toml/defaults. Returns the new effective Settings."""
     base = Settings.load(config_path)
     current = _read_overrides(overrides_path)
     errors = []
@@ -186,13 +198,13 @@ def save(config_path: Path | None, overrides_path: Path, values: dict) -> Settin
             errors.append(str(exc))
             continue
         if value == _get(base, key):
-            current.pop(key, None)  # same as supervisor.toml: no override needed
+            current.pop(key, None)  # same as lich.toml: no override needed
         else:
             current[key] = value
     if errors:
         raise ValueError("; ".join(errors))
-    lines = ["# Settings changed in the web UI. They apply on top of supervisor.toml.",
-             "# Delete this file (or use \"Reset all\" in the UI) to go back to supervisor.toml.", ""]
+    lines = ["# Settings changed in the web UI. They apply on top of lich.toml.",
+             "# Delete this file (or use \"Reset all\" in the UI) to go back to lich.toml.", ""]
     plain = {k: v for k, v in current.items() if not k.startswith("limits.")}
     limits = {k.split(".", 1)[1]: v for k, v in current.items() if k.startswith("limits.")}
     if plain:

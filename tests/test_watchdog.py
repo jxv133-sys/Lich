@@ -1,4 +1,4 @@
-from supervisor.watchdog import (
+from lich.watchdog import (
     Action,
     CheckResult,
     Limits,
@@ -158,7 +158,7 @@ def test_silent_failing_check_tells_agent_how_to_see_why():
 
 
 def test_bash_wrapper_uses_login_shell_and_pipefail():
-    from supervisor.runner import _bash
+    from lich.runner import _bash
 
     wrapped = _bash("cargo test x | tee /dev/stderr | grep -q 'ok'")
     assert wrapped.startswith("bash -lc ")

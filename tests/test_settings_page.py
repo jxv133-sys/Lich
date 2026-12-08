@@ -1,14 +1,14 @@
 import pytest
 
-from supervisor import settings_page as sp
-from supervisor.config import Settings
-from supervisor.contract import Contract
-from supervisor.web import ApiError, App
+from lich import settings_page as sp
+from lich.config import Settings
+from lich.contract import Contract
+from lich.web import ApiError, App
 
 
 @pytest.fixture
 def paths(tmp_path):
-    cfg = tmp_path / "supervisor.toml"
+    cfg = tmp_path / "lich.toml"
     cfg.write_text('[agent]\nmodel = "qwen3:14b"\n[limits]\nstall_turns = 5\n')
     return cfg, tmp_path / sp.OVERRIDES_FILE
 
@@ -69,7 +69,7 @@ def test_api_saves_applies_and_rejects(paths, monkeypatch):
     cfg, _ = paths
     root = cfg.parent / "projects"; root.mkdir()
     app = App(Settings.load(cfg), root, config_path=cfg)
-    monkeypatch.setattr("supervisor.modelinfo._get", lambda *a, **k: {"models": [{"name": "qwen3:14b"}]})
+    monkeypatch.setattr("lich.modelinfo._get", lambda *a, **k: {"models": [{"name": "qwen3:14b"}]})
     assert app.settings_view()["models"] == ["qwen3:14b"]
     app.save_settings({"limits.stall_tokens": 0})
     assert app.settings.limits.stall_tokens == 0

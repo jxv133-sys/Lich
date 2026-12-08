@@ -1,14 +1,14 @@
 import pytest
 
-from supervisor import review
-from supervisor.config import Settings
-from supervisor.contract import Contract
-from supervisor.log import RunLog
-from supervisor.runner import Supervisor
+from lich import review
+from lich.config import Settings
+from lich.contract import Contract
+from lich.log import RunLog
+from lich.runner import Supervisor
 
 def _sb(ws, project="/nonexistent"):
     """A prepared sandbox around a fake workspace (the fake ignores the wrapper)."""
-    from supervisor.sandbox import Sandbox
+    from lich.sandbox import Sandbox
     sb = Sandbox(ws, project, "/workspace/project")
     sb.ready = True
     return sb

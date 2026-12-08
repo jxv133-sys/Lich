@@ -1,7 +1,7 @@
 import pytest
 
-from supervisor import progress
-from supervisor.config import Settings
+from lich import progress
+from lich.config import Settings
 
 
 def test_snapshot_detects_add_modify_delete(tmp_path):
@@ -64,4 +64,4 @@ def test_settings_rejects_typos(tmp_path):
 def test_shipped_config_loads():
     from pathlib import Path
 
-    Settings.load(Path(__file__).parent.parent / "supervisor.toml")
+    Settings.load(Path(__file__).parent.parent / "lich.toml")

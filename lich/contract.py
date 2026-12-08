@@ -1,6 +1,6 @@
 """The task contract: the goal, setup commands, and milestones with checks.
 
-Lives in <project>/.supervisor/contract.json, outside the agent's context, so
+Lives in <project>/.lich/contract.json, outside the agent's context, so
 OpenHands' history condensation can never lose it. Saved after every change so
 a run can be stopped and resumed.
 """
@@ -12,7 +12,18 @@ import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-STATE_DIR = ".supervisor"
+STATE_DIR = ".lich"
+OLD_STATE_DIR = ".supervisor"  # before the rename to Lich; moved on first use
+
+
+def migrate_state(project_dir: Path) -> None:
+    """Projects made before the rename keep their state in .supervisor/."""
+    new, old = Path(project_dir) / STATE_DIR, Path(project_dir) / OLD_STATE_DIR
+    if old.is_dir() and not new.exists() and (old / CONTRACT_FILE).exists():
+        try:
+            old.rename(new)
+        except OSError:
+            pass
 CONTRACT_FILE = "contract.json"
 
 PENDING = "pending"
@@ -54,6 +65,7 @@ class Contract:
 
     @staticmethod
     def path_for(project_dir: Path) -> Path:
+        migrate_state(project_dir)
         return Path(project_dir) / STATE_DIR / CONTRACT_FILE
 
     def save(self, project_dir: Path) -> Path:

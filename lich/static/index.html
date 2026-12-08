@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>OpenHands Supervisor</title>
+<title>Lich</title>
 <link rel="icon" id="favicon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 2.8c-7.6 0-11.8 5.3-11.8 11.4 0 4 2 6.6 4.6 8v4.2c0 1.5 1 2.6 2.6 2.6h9.2c1.6 0 2.6-1.1 2.6-2.6v-4.2c2.6-1.4 4.6-4 4.6-8C27.8 8.1 23.6 2.8 16 2.8z' fill='%230b0f0d' stroke='%23e7eee9' stroke-width='2.4'/%3E%3Cpath d='M8.6 12.2l3.6 3-3.6 3' stroke='%2352c98f' stroke-width='2.6'/%3E%3Crect x='17.8' y='12.4' width='5.2' height='5.6' rx='1.2' fill='%2352c98f'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <!-- Falls back to system fonts when offline. -->
@@ -713,7 +713,7 @@
       <rect class="lg-cursor" x="17.8" y="12.4" width="5.2" height="5.6" rx="1.2" fill="var(--accent)"/>
       <path class="lg-face" d="M16 19.6l-1.4 2.4h2.8zM13.2 25.4v3.2M16 25.4v3.2M18.8 25.4v3.2" stroke="var(--text)" stroke-width="1.6" fill="var(--text)"/>
     </svg>
-    <h1>OpenHands Supervisor</h1>
+    <h1>Lich</h1>
   </span>
   <span class="chip" id="model"></span>
   <span class="grow"></span>
@@ -750,7 +750,7 @@
   <form method="dialog" class="dlg">
     <h3>Delete <span id="del-name"></span>?</h3>
     <label class="choice"><input type="radio" name="del-mode" value="keep" checked>
-      <span><b>Remove from the supervisor, keep the code</b><br><span class="dim">Deletes the plan, logs and stats (the .supervisor folder). The code stays in projects/<span class="del-n"></span>.</span></span></label>
+      <span><b>Remove from Lich, keep the code</b><br><span class="dim">Deletes the plan, logs and stats (the .lich folder). The code stays in projects/<span class="del-n"></span>.</span></span></label>
     <label class="choice"><input type="radio" name="del-mode" value="all">
       <span><b>Delete the project and its code</b><br><span class="dim">Removes the whole projects/<span class="del-n"></span> folder. This can't be undone.</span></span></label>
     <div id="del-confirm" class="hidden"><label for="del-typed">Type the project name to confirm</label><input id="del-typed" autocomplete="off"></div>
@@ -833,7 +833,7 @@
     <div id="st-groups"><div class="dim">Loading…</div></div>
     <div class="savebar">
       <span class="dim grow" id="st-status">No changes.</span>
-      <button id="st-resetall" title="Delete the UI overrides and go back to supervisor.toml">Reset all</button>
+      <button id="st-resetall" title="Delete the UI overrides and go back to lich.toml">Reset all</button>
       <button id="st-discard" disabled>Discard</button>
       <button class="primary" id="st-save" disabled title="Ctrl+S">Save</button>
     </div>
@@ -1088,7 +1088,7 @@ function drawLogo() {
 }
 function renderTitle() {
   renderLogoState();
-  const j = job(); let t = "OpenHands Supervisor";
+  const j = job(); let t = "Lich";
   if (j && j.active && j.escalation) t = `⚠ ${j.project} needs help`;
   else if (j && j.active) t = `▶ ${j.project}`;
   document.title = t;
@@ -2648,7 +2648,7 @@ function setOnline(on) {
 $("#newbtn").onclick = () => { document.body.classList.remove("menu-open"); openNew(); };
 $("#ideasbtn").onclick = () => { document.body.classList.remove("menu-open"); if (S.view !== "ideas") openIdeas(); };
 // ---------- settings ----------
-// GET /api/settings lists every setting with its value, default, supervisor.toml
+// GET /api/settings lists every setting with its value, default, lich.toml
 // value and source (ui | file | default). PUT stores only what differs from the file.
 async function openSettings() {
   if (!confirmLeave()) return;
@@ -2658,8 +2658,8 @@ async function openSettings() {
   $("#st-save").onclick = saveSettings;
   $("#st-discard").onclick = () => { S.set.edits = {}; renderSettings(); };
   $("#st-resetall").onclick = async () => {
-    if (!confirm("Remove every change made here and go back to supervisor.toml?")) return;
-    try { S.set.data = await api("POST", "/api/settings/reset"); S.set.edits = {}; renderSettings(); toast("Back to supervisor.toml", "ok"); refreshState(); }
+    if (!confirm("Remove every change made here and go back to lich.toml?")) return;
+    try { S.set.data = await api("POST", "/api/settings/reset"); S.set.edits = {}; renderSettings(); toast("Back to lich.toml", "ok"); refreshState(); }
     catch (e) { toast(e.message); }
   };
   try { S.set.data = await api("GET", "/api/settings"); renderSettings(); }
@@ -2727,9 +2727,9 @@ function renderSettings() {
   for (const [name, fields] of groups) {
     const card = el("div", { class: "card sgroup" }, el("h3", { text: name }));
     for (const f of fields) {
-      const src = f.source === "ui" ? el("span", { class: "src ui", text: "changed here", title: `supervisor.toml: ${fmt(f.file_value)}` })
-        : f.source === "file" ? el("span", { class: "src", text: "supervisor.toml", title: `built-in default: ${fmt(f.default)}` }) : null;
-      const reset = el("button", { class: "small sreset", text: "↺", title: `Back to supervisor.toml (${fmt(f.file_value)})`,
+      const src = f.source === "ui" ? el("span", { class: "src ui", text: "changed here", title: `lich.toml: ${fmt(f.file_value)}` })
+        : f.source === "file" ? el("span", { class: "src", text: "lich.toml", title: `built-in default: ${fmt(f.default)}` }) : null;
+      const reset = el("button", { class: "small sreset", text: "↺", title: `Back to lich.toml (${fmt(f.file_value)})`,
         onclick: () => { S.set.edits[f.key] = f.file_value; if (sameValue(f.file_value, f.value)) delete S.set.edits[f.key]; renderSettings(); } });
       const row = el("div", { class: "sfield" + (f.source === "ui" ? " custom" : "") + (f.key in S.set.edits ? " changed" : ""), "data-key": f.key },
         el("div", { class: "sname" }, el("span", { text: f.label }), src),

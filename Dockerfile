@@ -15,18 +15,18 @@ WORKDIR /app
 # edit to it reinstall all dependencies.
 COPY pyproject.toml ./
 RUN --mount=type=cache,target=/root/.cache/pip \
-    mkdir supervisor && touch supervisor/__init__.py \
+    mkdir lich && touch lich/__init__.py \
     && pip install . \
-    && rm -rf supervisor build
+    && rm -rf lich build
 
-# 2. The supervisor's own code: a few seconds, rebuilt on every code change.
-COPY supervisor ./supervisor
+# 2. Lich's own code: a few seconds, rebuilt on every code change.
+COPY lich ./lich
 RUN pip install --no-cache-dir --no-deps --force-reinstall .
 
-ENV SUPERVISOR_CONFIG=/config/supervisor.toml \
+ENV LICH_CONFIG=/config/lich.toml \
     GOAL_FILE=/config/goal.md \
     PYTHONUNBUFFERED=1
 WORKDIR /projects
 EXPOSE 8765
-ENTRYPOINT ["supervisor"]
+ENTRYPOINT ["lich"]
 CMD ["web"]

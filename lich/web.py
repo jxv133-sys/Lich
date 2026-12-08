@@ -227,15 +227,16 @@ class Job:
 class App:
     def __init__(self, settings: Settings, projects_root: Path, goal_file: Path | None = None,
                  config_path: Path | None = None):
-        from .settings_page import OVERRIDES_FILE
+        from .settings_page import OVERRIDES_FILE, migrate_overrides
 
         self.settings = settings
         self.root = Path(projects_root).resolve()
         self.root.mkdir(parents=True, exist_ok=True)
-        # Settings changed in the UI live next to the projects (supervisor.toml
+        # Settings changed in the UI live next to the projects (lich.toml
         # is often mounted read-only) and apply on top of it.
         self.config_path = config_path
         self.overrides_path = self.root / OVERRIDES_FILE
+        migrate_overrides(self.overrides_path)
         if config_path is not None:
             self.settings = Settings.load(config_path, self.overrides_path)
         self.goal_file = goal_file
@@ -484,7 +485,7 @@ class App:
         return out, size
 
     def delete(self, name: str, keep_code: bool) -> dict:
-        """Remove a project from the supervisor (its .supervisor folder), or,
+        """Remove a project from Lich (its .lich folder), or,
         unless keep_code, the whole project folder with its code."""
         path = self._require_contract(name)
         with self._lock:
@@ -668,7 +669,7 @@ def _contract_dict(contract: Contract) -> dict:
 
 def make_handler(app: App, token: str | None):
     class Handler(BaseHTTPRequestHandler):
-        server_version = "openhands-supervisor"
+        server_version = "lich"
 
         def log_message(self, fmt, *args):  # quiet: the long-poll would flood the console
             pass

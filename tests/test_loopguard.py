@@ -1,11 +1,11 @@
 import random
 
-from supervisor.config import Settings
-from supervisor.contract import Contract
-from supervisor.log import RunLog
-from supervisor.loopguard import RepetitionDetector
-from supervisor.runner import Supervisor
-from supervisor.watchdog import Action, CheckResult, Limits, MilestoneState, TurnEnd, TurnReport, decide
+from lich.config import Settings
+from lich.contract import Contract
+from lich.log import RunLog
+from lich.loopguard import RepetitionDetector
+from lich.runner import Supervisor
+from lich.watchdog import Action, CheckResult, Limits, MilestoneState, TurnEnd, TurnReport, decide
 
 
 def _feed(text, chunk=7):

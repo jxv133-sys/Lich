@@ -1,4 +1,4 @@
-from supervisor.hostpath import container_id_from_mountinfo, host_path, map_path
+from lich.hostpath import container_id_from_mountinfo, host_path, map_path
 
 CID = "a" * 64
 MOUNTINFO = (

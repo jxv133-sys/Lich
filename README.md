@@ -1,12 +1,12 @@
-# openhands-supervisor
+# Lich
 
 Babysits an [OpenHands](https://github.com/OpenHands/software-agent-sdk) coding
 agent running on a local Ollama model, so you don't have to.
 
 OpenHands does the actual work (reading files, running commands, iterating).
-The supervisor does what you were doing by hand:
+Lich does what you were doing by hand:
 
-| The agent... | The supervisor... |
+| The agent... | Lich... |
 |---|---|
 | says it's done | runs the milestone's **check command** itself. If it fails, sends back the real error: "You are NOT done." |
 | stops to ask "should I continue?" | answers "yes, decide yourself" (and asks *you* only if it keeps asking) |
@@ -27,7 +27,7 @@ whole, again with real commands:
 1. Every finished milestone's check runs again. One that a later milestone broke
    goes back to *pending* (with the failure as a note) and the agent fixes it.
 2. Your model lists each requirement in the goal and writes one end-to-end test
-   command for it (build the program, run it, check the output). The supervisor
+   command for it (build the program, run it, check the output). Lich
    runs them. Each failing requirement becomes a new milestone, with that
    command as its check, and the agent works on it like any other.
    For Rust and Python projects it first runs the whole test suite the way a
@@ -37,11 +37,11 @@ whole, again with real commands:
    added to requirements).
 3. This repeats up to `review_rounds` times (default 2); the round after that only
    reports. The result shows in the web UI's *Final review* card, in
-   `supervisor status`, and in `.supervisor/review.json`. Requirements no command
+   `lich status`, and in `.lich/review.json`. Requirements no command
    can test (e.g. "messages are clear") are listed for you to check yourself.
 
 On a finished project, *Run* becomes *Run review*. Turn it off with
-`final_review = false` in `supervisor.toml`.
+`final_review = false` in `lich.toml`.
 
 Work is split into **milestones**, each run in a fresh conversation with a small
 scope. That's where local models do their best work: a 30K-token conversation
@@ -54,10 +54,10 @@ it works however the agent writes files.
 ## Quick start (Docker Compose)
 
 Needs a Linux machine with Docker, and an Ollama server reachable from it
-(the default `supervisor.toml` points at `http://192.168.50.95:11434`).
+(the default `lich.toml` points at `http://192.168.50.95:11434`).
 
 ```bash
-git clone <this repo> && cd openhands-supervisor
+git clone <this repo> && cd lich
 docker compose up --build -d
 ```
 
@@ -90,16 +90,16 @@ Then open **http://<that-machine>:8765** in a browser.
   command. Drafts aren't saved until you press *Save*, so read the command
   first: it decides when the milestone counts as done.
 - **Run**: watch it live on the right: each turn's outcome (actions, files
-  changed, check passed/failed, and what the supervisor decided), plus the
+  changed, check passed/failed, and what Lich decided), plus the
   agent's individual steps. The *Chat* tab shows the agent's reply **as the
   model writes it**, token by token (tick *thinking* to watch its reasoning
   too), and a status line says what it's doing right now ("Running $ cargo
-  build... 42s"). Set `stream = false` in `supervisor.toml` if your Ollama
+  build... 42s"). Set `stream = false` in `lich.toml` if your Ollama
   version has trouble streaming with tool calls.
 - **Stats** tab: working time, turns, agent actions, check pass rate, restarts,
   how often it needed you, files changed, tokens in/out and peak context size
   (vs `max_input_tokens`); a turn-by-turn timeline (hover a bar for details); a
-  per-milestone table; and breakdowns of why the supervisor stepped in, how
+  per-milestone table; and breakdowns of why Lich stepped in, how
   turns ended, which tools the agent used, and the most-changed files. Runs
   logged before this version show no tokens, and their time is estimated from
   log timestamps.
@@ -108,20 +108,20 @@ Then open **http://<that-machine>:8765** in a browser.
 - **Test it yourself.** Every program is built with debug logging (Rust:
   `RUST_LOG=debug`, Python: `--verbose` / `LOG_LEVEL=DEBUG`; its README says
   how). If something breaks, open *Found a problem while testing?* on the
-  project, describe what you did and paste the error output and logs. The
-  supervisor drafts a fix milestone: the agent first writes a regression test
+  project, describe what you did and paste the error output and logs.
+  Lich drafts a fix milestone: the agent first writes a regression test
   that reproduces the problem (that test is the check), then fixes the code.
   *Save*, *Run*.
 - **⋯ menu** (next to a project's name, or on hover in the sidebar): *Rename*
   (renames the folder too), *Download project (.zip)* (without build output,
-  dependencies or the supervisor's state; `.git` is kept), and *Delete*: either
-  remove it from the supervisor and keep the code, or delete the folder with
+  dependencies or Lich's state; `.git` is kept), and *Delete*: either
+  remove it from Lich and keep the code, or delete the folder with
   the code (type the name to confirm). A project that's still being planned
   can be cancelled from the sidebar. Single files download from the *Files* tab.
 - **Stats → Model** describes the model from Ollama: name, architecture,
   parameters, quantization, size on disk, memory use (and how much is on the
   GPU), capabilities, sampling, and its context window, with a warning if
-  Ollama's context is smaller than what the supervisor sends (prompts would be
+  Ollama's context is smaller than what Lich sends (prompts would be
   cut) or larger than the model was trained for.
 - The logo (a skull whose eyes are a terminal prompt and a cursor) draws
   itself in on load; its cursor eye blinks while a run is going and both
@@ -149,7 +149,7 @@ Optional `.env` settings (copy `.env.example`):
 | `WEB_PORT` | web UI port (default 8765) |
 | `WEB_TOKEN` | if set, the UI asks for this token. Anyone who can open the UI can make the agent run code in its sandbox, so set it on untrusted networks |
 
-Settings (model, context limits, restart limits) are in `supervisor.toml`; edit
+Settings (model, context limits, restart limits) are in `lich.toml`; edit
 it and `docker compose restart`, no rebuild needed. Or use the settings page
 in the UI (sliders icon, top right): no restart needed.
 
@@ -157,10 +157,10 @@ in the UI (sliders icon, top right): no restart needed.
 
 ```bash
 # Unattended: plans from goal.md into ./projects/$PROJECT, then runs.
-docker compose run --rm supervisor auto
+docker compose run --rm lich auto
 # Interactive in the terminal (asks you when the agent is stuck):
-docker compose run --rm supervisor run todo-rs
-docker compose run --rm supervisor status todo-rs
+docker compose run --rm lich run todo-rs
+docker compose run --rm lich status todo-rs
 ```
 
 `auto` reads `PROJECT`, `REVIEW_PLAN` (1 = stop after planning) and
@@ -168,7 +168,7 @@ docker compose run --rm supervisor status todo-rs
 `stop`; or `skip`) from `.env`. `GOAL`, if set, is used instead
 of `goal.md`.
 
-How it works: the supervisor container gets the host's Docker socket, so the
+How it works: Lich container gets the host's Docker socket, so the
 agent sandboxes it starts are normal sibling containers on the host (visible in
 `docker ps`). It finds the host path of `./projects` itself, so the sandbox
 mounts the right folder. Access to the Docker socket is effectively root access
@@ -179,7 +179,7 @@ to the host; only run images you built.
 Needs Python 3.12+ and Docker (for the agent sandbox).
 
 ```bash
-cd openhands-supervisor
+cd lich
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -e '.[dev]'
@@ -190,14 +190,14 @@ pytest            # unit tests, no Ollama or Docker needed
 
 ```bash
 # 1. Draft a plan (one call to your local model)
-supervisor plan ~/projects/todo-rs "A Rust CLI todo app: add, list, done, remove; stores tasks in a JSON file"
+lich plan ~/projects/todo-rs "A Rust CLI todo app: add, list, done, remove; stores tasks in a JSON file"
 
-# 2. Review it. Edit ~/projects/todo-rs/.supervisor/contract.json if needed,
+# 2. Review it. Edit ~/projects/todo-rs/.lich/contract.json if needed,
 #    especially the check commands: they define "done".
-supervisor status ~/projects/todo-rs
+lich status ~/projects/todo-rs
 
 # 3. Run. Ctrl+C any time; run again to resume from the next unfinished milestone.
-supervisor run ~/projects/todo-rs
+lich run ~/projects/todo-rs
 ```
 
 The project folder is mounted into the sandbox at `/workspace/project`, so the
@@ -205,7 +205,7 @@ code ends up in your folder on the host.
 
 ### The contract
 
-`.supervisor/contract.json`:
+`.lich/contract.json`:
 
 ```json
 {
@@ -233,22 +233,22 @@ code ends up in your folder on the host.
 
 ### Logs
 
-Everything the supervisor decides goes to `.supervisor/log.jsonl`: each turn's
+Everything Lich decides goes to `.lich/log.jsonl`: each turn's
 outcome, files changed, check result, and the decision with its reason.
 
 ## Settings
 
-`supervisor.toml` in the current directory (or `--config path`). See the
+`lich.toml` in the current directory (or `--config path`). See the
 shipped file for every option with defaults. The important ones:
 
 - `max_input_tokens` must stay well below the model's context window (qwen-abl
   is 49152). OpenHands summarizes history to stay under it. If it's too close,
   Ollama silently cuts the start of the prompt and the agent loses its task.
-- `iterations_per_turn`: tool calls per turn before the supervisor checks in.
+- `iterations_per_turn`: tool calls per turn before Lich checks in.
 - `loop_guard` (on by default) cuts off a reply that keeps repeating itself. If
   your model loops often, also try Qwen's sampling advice for thinking mode:
   `top_p = 0.95`, `top_k = 20`, `presence_penalty = 1.5` (commented out in the
-  shipped `supervisor.toml`).
+  shipped `lich.toml`).
 - `[limits]`: when to restart and when to ask you.
 - `notes` (on by default): the agent keeps `AGENTS.md` in the project, short
   notes on what exists, how to build and test, and what was hard to find out.
@@ -257,8 +257,8 @@ shipped file for every option with defaults. The important ones:
   project page shows the notes under **Project notes**.
 
 The **settings page** in the web UI (the sliders icon, top right) edits the same
-options. Changes are saved to `.supervisor-settings.toml` in the projects folder,
-on top of `supervisor.toml`, and apply from the next run; each changed field
+options. Changes are saved to `.lich-settings.toml` in the projects folder,
+on top of `lich.toml`, and apply from the next run; each changed field
 can be reset on its own, or all at once with **Reset all**.
 
 ## Notes

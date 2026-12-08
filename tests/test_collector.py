@@ -3,8 +3,8 @@ same class names and attributes stand in for real SDK events."""
 
 from types import SimpleNamespace
 
-from supervisor.collector import TurnCollector
-from supervisor.watchdog import TurnEnd
+from lich.collector import TurnCollector
+from lich.watchdog import TurnEnd
 
 
 class ActionEvent(SimpleNamespace):
@@ -97,7 +97,7 @@ def test_wait_until_quiet_returns():
 
 
 def test_clean_terminal_output():
-    from supervisor.chat import chat_record, clean_terminal
+    from lich.chat import chat_record, clean_terminal
 
     E = "\x1b"
     raw = (f"{E}[1m{E}[32m   Compiling{E}[0m todo\r\nDownloading 10%\rDownloading 100%\n"

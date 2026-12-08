@@ -1,5 +1,5 @@
-from supervisor.cli import main
-from supervisor.contract import Contract
+from lich.cli import main
+from lich.contract import Contract
 
 
 def _write_contract(project):
@@ -30,7 +30,7 @@ def _auto_env(monkeypatch, tmp_path, **env):
         monkeypatch.delenv(key, raising=False)
     for key, value in env.items():
         monkeypatch.setenv(key, value)
-    monkeypatch.setattr("supervisor.runner.Supervisor", FakeSupervisor)
+    monkeypatch.setattr("lich.runner.Supervisor", FakeSupervisor)
     FakeSupervisor.calls = []
 
 
@@ -47,7 +47,7 @@ def test_auto_without_goal_explains(tmp_path, monkeypatch, capsys):
 
 def test_auto_plans_then_runs(tmp_path, monkeypatch):
     _auto_env(monkeypatch, tmp_path, PROJECT="demo", GOAL="build a thing")
-    monkeypatch.setattr("supervisor.planner.plan", _fake_plan)
+    monkeypatch.setattr("lich.planner.plan", _fake_plan)
     assert main(["--config", "none.toml", "auto"]) == 0
     assert Contract.path_for(tmp_path / "demo").exists()
     assert FakeSupervisor.calls == [("demo", "build a thing", "auto")]  # unattended: resolve by itself
@@ -55,7 +55,7 @@ def test_auto_plans_then_runs(tmp_path, monkeypatch):
 
 def test_auto_review_plan_stops_before_running(tmp_path, monkeypatch, capsys):
     _auto_env(monkeypatch, tmp_path, PROJECT="demo", GOAL="g", REVIEW_PLAN="1")
-    monkeypatch.setattr("supervisor.planner.plan", _fake_plan)
+    monkeypatch.setattr("lich.planner.plan", _fake_plan)
     assert main(["--config", "none.toml", "auto"]) == 0
     assert FakeSupervisor.calls == []
     assert "REVIEW_PLAN" in capsys.readouterr().out
@@ -68,7 +68,7 @@ def test_auto_resumes_existing_plan_and_ignores_new_goal(tmp_path, monkeypatch, 
     def no_planning(*a, **k):
         raise AssertionError("must not re-plan an existing project")
 
-    monkeypatch.setattr("supervisor.planner.plan", no_planning)
+    monkeypatch.setattr("lich.planner.plan", no_planning)
     assert main(["--config", "none.toml", "auto"]) == 0
     assert FakeSupervisor.calls == [("demo", "g", "skip")]
     assert "different goal" in capsys.readouterr().out
@@ -80,14 +80,14 @@ def test_auto_rejects_bad_escalate_mode(tmp_path, monkeypatch):
 
 
 def test_config_path_from_env(tmp_path, monkeypatch, capsys):
-    # A config with a typo must be picked up via SUPERVISOR_CONFIG and rejected.
+    # A config with a typo must be picked up via LICH_CONFIG and rejected.
     bad = tmp_path / "bad.toml"
     bad.write_text("[agent]\nnot_a_setting = 1\n")
-    monkeypatch.setenv("SUPERVISOR_CONFIG", str(bad))
+    monkeypatch.setenv("LICH_CONFIG", str(bad))
     _write_contract(tmp_path)
     try:
         main(["status", str(tmp_path)])
     except ValueError as exc:
         assert "not_a_setting" in str(exc)
     else:
-        raise AssertionError("config from SUPERVISOR_CONFIG was not loaded")
+        raise AssertionError("config from LICH_CONFIG was not loaded")

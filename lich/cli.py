@@ -118,7 +118,7 @@ def cmd_auto(args, settings: Settings) -> int:
         if _truthy(os.environ.get("REVIEW_PLAN")):
             _print_contract(contract)
             print(
-                f"\nPlan saved to projects/{project}/.supervisor/contract.json (REVIEW_PLAN is on).\n"
+                f"\nPlan saved to projects/{project}/.lich/contract.json (REVIEW_PLAN is on).\n"
                 "Review or edit it, then run `docker compose up` again to start."
             )
             return 0
@@ -155,12 +155,23 @@ def cmd_status(args, settings: Settings) -> int:
     return 0
 
 
+def default_config() -> str:
+    """$LICH_CONFIG, else ./lich.toml; installs from before the rename to Lich
+    still work ($SUPERVISOR_CONFIG, ./supervisor.toml)."""
+    for name in ("LICH_CONFIG", "SUPERVISOR_CONFIG"):
+        if os.environ.get(name, "").strip():
+            return os.environ[name].strip()
+    if not Path("lich.toml").exists() and Path("supervisor.toml").exists():
+        return "supervisor.toml"
+    return "lich.toml"
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="supervisor", description=__doc__)
+    parser = argparse.ArgumentParser(prog="lich", description=__doc__)
     parser.add_argument(
         "--config",
-        default=os.environ.get("SUPERVISOR_CONFIG", "supervisor.toml"),
-        help="settings file (default: $SUPERVISOR_CONFIG or ./supervisor.toml)",
+        default=default_config(),
+        help="settings file (default: $LICH_CONFIG or ./lich.toml)",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -196,11 +207,13 @@ def main(argv: list[str] | None = None) -> int:
     s.set_defaults(func=cmd_status)
 
     args = parser.parse_args(argv)
-    from .settings_page import OVERRIDES_FILE
+    from .settings_page import OVERRIDES_FILE, migrate_overrides
 
     # Settings changed in the web UI are kept next to the projects; honor them
-    # here too ($SUPERVISOR_OVERRIDES, or ./.supervisor-settings.toml).
-    overrides = Path(os.environ.get("SUPERVISOR_OVERRIDES", "").strip() or OVERRIDES_FILE)
+    # here too ($LICH_OVERRIDES, or ./.lich-settings.toml).
+    overrides = Path(os.environ.get("LICH_OVERRIDES", "").strip()
+                     or os.environ.get("SUPERVISOR_OVERRIDES", "").strip() or OVERRIDES_FILE)
+    migrate_overrides(overrides)
     settings = Settings.load(Path(args.config), overrides)
     _install_sigterm_handler()
     return args.func(args, settings)

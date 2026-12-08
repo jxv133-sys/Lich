@@ -10,14 +10,14 @@ import threading
 
 import pytest
 
-from supervisor import review
-from supervisor.config import Settings
-from supervisor.contract import DONE, Contract
-from supervisor.log import RunLog
-from supervisor.runner import Supervisor, completion_reminder
-from supervisor.sandbox import AGENT_SETUP, Sandbox, SandboxError
-from supervisor.watchdog import Action, Decision
-from supervisor.web import App, Job
+from lich import review
+from lich.config import Settings
+from lich.contract import DONE, Contract
+from lich.log import RunLog
+from lich.runner import Supervisor, completion_reminder
+from lich.sandbox import AGENT_SETUP, Sandbox, SandboxError
+from lich.watchdog import Action, Decision
+from lich.web import App, Job
 from test_sandbox import LocalWorkspace
 
 
@@ -165,7 +165,7 @@ class InfraSupervisor:
 
 def test_web_job_reports_sandbox_problem_not_project_failure(tmp_path, monkeypatch):
     Contract.from_dict({"goal": "g", "milestones": [{"title": "M", "check": "true"}]}).save(tmp_path / "p")
-    monkeypatch.setattr("supervisor.runner.Supervisor", InfraSupervisor)
+    monkeypatch.setattr("lich.runner.Supervisor", InfraSupervisor)
     job = Job(App(Settings(), tmp_path), "p")
     job.thread.start(); job.thread.join(5)
     assert job.status == "failed" and job.message.startswith("Sandbox problem; nothing was judged")

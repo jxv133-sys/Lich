@@ -600,7 +600,7 @@ class Supervisor:
                 f"Agent needs help with '{milestone.title}': {decision.reason}\n"
                 f"Last check output:\n{check.output[-1500:]}\n"
                 "Stopping. To continue: add a hint to this milestone's \"notes\" in "
-                ".supervisor/contract.json and start again, or use the web UI / interactive mode."
+                ".lich/contract.json and start again, or use the web UI / interactive mode."
             )
             action, text = "stop", ""
         elif mode == "custom":

@@ -3,9 +3,9 @@ import time
 
 import pytest
 
-from supervisor.config import Settings
-from supervisor.contract import Contract
-from supervisor.web import ApiError, App, EventBus, Job
+from lich.config import Settings
+from lich.contract import Contract
+from lich.web import ApiError, App, EventBus, Job
 
 
 def _project(root, name="demo"):
@@ -51,7 +51,7 @@ class FakeSupervisor:
 def test_stop_while_starting_is_not_lost(tmp_path, monkeypatch):
     app = App(Settings(), tmp_path)
     name = _project(tmp_path)
-    monkeypatch.setattr("supervisor.runner.Supervisor", FakeSupervisor)
+    monkeypatch.setattr("lich.runner.Supervisor", FakeSupervisor)
     job = Job(app, name)
     job.stop()  # before the thread even created the supervisor
     job.thread.start()
@@ -121,7 +121,7 @@ def test_run_end_message_counts_skipped(tmp_path, monkeypatch):
             return False
 
     app = App(Settings(), tmp_path)
-    monkeypatch.setattr("supervisor.runner.Supervisor", Skipper)
+    monkeypatch.setattr("lich.runner.Supervisor", Skipper)
     job = Job(app, _project(tmp_path))
     job.thread.start()
     job.thread.join(5)
@@ -135,7 +135,7 @@ def test_delete_keep_code_removes_only_supervisor_state(tmp_path):
     (tmp_path / name / "main.rs").write_text("fn main() {}")
     app.delete(name, keep_code=True)
     assert (tmp_path / name / "main.rs").exists()
-    assert not (tmp_path / name / ".supervisor").exists()
+    assert not (tmp_path / name / ".lich").exists()
     assert [p["name"] for p in app.state()["projects"]] == []
 
 
@@ -162,7 +162,7 @@ def test_delete_refuses_running_project_and_symlinks(tmp_path, monkeypatch):
     (app.root / "link").symlink_to(outside, target_is_directory=True)
     with pytest.raises(ApiError, match="outside"):
         app.delete("link", keep_code=False)
-    assert (outside / ".supervisor").exists()  # the link's target is untouched
+    assert (outside / ".lich").exists()  # the link's target is untouched
 
 
 # --- rename / cancel planning / downloads ---------------------------------------
@@ -173,7 +173,7 @@ import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
 
-from supervisor.web import make_handler
+from lich.web import make_handler
 
 
 def _serve(app):
@@ -206,7 +206,7 @@ def test_cancel_planning_discards_the_plan_and_allows_replanning(tmp_path, monke
             release.wait(5)
         return Contract.from_dict({"goal": goal, "milestones": [{"title": "M", "check": "true"}]})
 
-    monkeypatch.setattr("supervisor.planner.plan", slow_plan)
+    monkeypatch.setattr("lich.planner.plan", slow_plan)
     errors = []
     t = threading.Thread(target=lambda: errors.append(pytest.raises(ApiError, app.create, "p", "first")))
     t.start()
@@ -242,7 +242,7 @@ def test_download_file_and_zip_over_http(tmp_path):
             assert r.headers["Content-Type"] == "application/zip"
             names = zipfile.ZipFile(io.BytesIO(r.read())).namelist()
         assert "proj/src/main.rs" in names and "proj/.git/HEAD" in names
-        assert not any("target/" in n or ".supervisor" in n or "outside-link" in n for n in names)
+        assert not any("target/" in n or ".lich" in n or "outside-link" in n for n in names)
         for bad in ("../../etc/passwd", "outside-link", "missing.txt"):
             with pytest.raises(urllib.error.HTTPError) as e:
                 urllib.request.urlopen(f"{base}/api/projects/proj/download?path={bad}")

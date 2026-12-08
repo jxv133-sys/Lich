@@ -1,10 +1,10 @@
 import pytest
 
-from supervisor import ideas
-from supervisor.config import Settings
-from supervisor.contract import Contract
-from supervisor.ideas import IdeaStore, ThinkSplitter, Tools, _for_model, chat_turn
-from supervisor.web import App
+from lich import ideas
+from lich.config import Settings
+from lich.contract import Contract
+from lich.ideas import IdeaStore, ThinkSplitter, Tools, _for_model, chat_turn
+from lich.web import App
 
 
 def _app(tmp_path):

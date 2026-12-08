@@ -1,6 +1,6 @@
 """Numbers for the web UI's Stats tab, computed from the run log and contract.
 
-Pure functions over the records in .supervisor/log.jsonl, so they work for
+Pure functions over the records in .lich/log.jsonl, so they work for
 old logs too: turns logged before durations/tokens were recorded get their
 time estimated from timestamps, and tokens simply count as unknown.
 """

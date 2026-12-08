@@ -157,7 +157,7 @@ def fetch_url(url: str, allow_private: bool = False, timeout: float = 15) -> str
         return "error: only http(s) URLs can be fetched"
     if not allow_private and not _is_public(parsed.hostname):
         return "error: that address is on a private network or can't be resolved; only public web pages can be fetched"
-    req = urllib.request.Request(url, headers={"User-Agent": "openhands-supervisor-ideas/1.0", "Accept": "text/html,text/plain,*/*"})
+    req = urllib.request.Request(url, headers={"User-Agent": "lich-ideas/1.0", "Accept": "text/html,text/plain,*/*"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             # A redirect could point somewhere private: check where we ended up too.

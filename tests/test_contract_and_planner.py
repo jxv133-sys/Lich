@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from supervisor.contract import DONE, Contract
-from supervisor.planner import parse_plan
-from supervisor.prompts import handoff_note, milestone_prompt
+from lich.contract import DONE, Contract
+from lich.planner import parse_plan
+from lich.prompts import handoff_note, milestone_prompt
 
 RAW = {
     "goal": "a CLI todo app in Rust",
@@ -69,7 +69,7 @@ def test_handoff_note():
 
 
 def test_parse_milestone_and_draft_prompt(monkeypatch):
-    from supervisor import planner
+    from lich import planner
 
     assert planner.parse_milestone('<think>x</think>{"title": "Add list", "instructions": "i", "check": "cargo test test_list"}') == {
         "title": "Add list", "instructions": "i", "check": "cargo test test_list"}
@@ -90,7 +90,7 @@ def test_parse_milestone_and_draft_prompt(monkeypatch):
 
 
 def test_goal_round_parsing_and_prompt(monkeypatch):
-    from supervisor import planner
+    from lich import planner
 
     out = planner.parse_goal_round(
         '{"goal": "# Todo CLI\\n- Rust", "name": "Todo RS!", "note": "n", "ready": false, "questions": ['
@@ -118,7 +118,7 @@ def test_goal_round_parsing_and_prompt(monkeypatch):
 
 
 def test_bug_report_drafts_a_regression_fix(monkeypatch):
-    from supervisor import planner
+    from lich import planner
 
     sent = {}
 

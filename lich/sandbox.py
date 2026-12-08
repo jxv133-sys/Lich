@@ -33,7 +33,7 @@ from pathlib import Path
 from .watchdog import CheckResult
 
 AGENT_SETUP = ".openhands/setup.sh"  # OpenHands' convention: run at every sandbox start
-_TOKEN_DIR = ".supervisor"
+_TOKEN_DIR = ".lich"
 
 # Exit codes the wrapper reserves for "the environment isn't usable", always
 # paired with a marker line, so a check exiting with the same code by chance

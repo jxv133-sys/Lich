@@ -6,13 +6,13 @@ import time
 
 import pytest
 
-from supervisor import rescue
-from supervisor.config import Settings
-from supervisor.contract import SKIPPED, Contract
-from supervisor.log import RunLog
-from supervisor.runner import Supervisor
-from supervisor.watchdog import Action, CheckResult, Decision, MilestoneState
-from supervisor.web import ApiError, App, Job
+from lich import rescue
+from lich.config import Settings
+from lich.contract import SKIPPED, Contract
+from lich.log import RunLog
+from lich.runner import Supervisor
+from lich.watchdog import Action, CheckResult, Decision, MilestoneState
+from lich.web import ApiError, App, Job
 
 FAIL = CheckResult(False, 101, "error[E0425]: cannot find value `store` in this scope\n --> src/main.rs:12:5")
 STUCK = Decision(Action.ESCALATE, "no progress for 4 turns", "It kept repeating:\n- terminal: cargo build")

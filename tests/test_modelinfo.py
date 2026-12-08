@@ -1,5 +1,5 @@
-from supervisor.config import Settings
-from supervisor.modelinfo import parse_parameters, summarize
+from lich.config import Settings
+from lich.modelinfo import parse_parameters, summarize
 
 SHOW = {
     "parameters": 'num_ctx                        49152\nstop                           "<|im_start|>"\nstop                           "<|im_end|>"\ntemperature                    0.6\ntop_k                          20',
@@ -45,7 +45,7 @@ def test_unreachable_ollama():
 def test_fetch_gives_up_fast_when_ollama_is_down():
     import time
 
-    from supervisor import modelinfo
+    from lich import modelinfo
 
     s = Settings(); s.ollama_url = "http://127.0.0.1:9"  # nothing listens here
     start = time.monotonic()

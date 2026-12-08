@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-from supervisor.sandbox import AGENT_SETUP, Sandbox, SandboxError, describe, missing
+from lich.sandbox import AGENT_SETUP, Sandbox, SandboxError, describe, missing
 
 
 class Result:

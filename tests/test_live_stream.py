@@ -1,10 +1,10 @@
 import time
 
-from supervisor.chat import LiveStream
-from supervisor.config import Settings
-from supervisor.contract import Contract
-from supervisor.log import RunLog
-from supervisor.runner import Supervisor
+from lich.chat import LiveStream
+from lich.config import Settings
+from lich.contract import Contract
+from lich.log import RunLog
+from lich.runner import Supervisor
 
 
 def _collect(interval=10.0):
@@ -113,7 +113,7 @@ def test_context_size_from_sandbox_stats_snapshot():
     not the combined total (whose last call may be the history summarizer)."""
     from types import SimpleNamespace as NS
 
-    from supervisor.runner import _token_usage
+    from lich.runner import _token_usage
 
     agent = NS(token_usages=[], accumulated_token_usage=NS(prompt_tokens=45600, completion_tokens=1750, per_turn_token=22100))
     condenser = NS(token_usages=[], accumulated_token_usage=NS(prompt_tokens=30000, completion_tokens=1200, per_turn_token=31200))

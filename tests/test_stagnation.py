@@ -3,8 +3,8 @@ warns once, then hands over to the human instead of letting it burn tokens."""
 
 from types import SimpleNamespace
 
-from supervisor.collector import TurnCollector
-from supervisor.watchdog import (
+from lich.collector import TurnCollector
+from lich.watchdog import (
     Action, CheckResult, Limits, MilestoneState, TurnEnd, TurnReport, asks_for_help, decide,
 )
 

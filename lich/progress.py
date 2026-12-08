@@ -12,7 +12,7 @@ from pathlib import Path
 
 # Build output, dependencies and our own state: changes here are not "progress".
 IGNORED_DIRS = {
-    ".git", ".supervisor", "target", "node_modules", "__pycache__", ".venv", "venv",
+    ".git", ".lich", ".supervisor", "target", "node_modules", "__pycache__", ".venv", "venv",
     "dist", "build", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cargo", ".idea",
 }
 MAX_FILE_BYTES = 2_000_000

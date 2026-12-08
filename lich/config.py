@@ -1,4 +1,4 @@
-"""Settings, loaded from supervisor.toml (every key optional)."""
+"""Settings, loaded from lich.toml (every key optional)."""
 
 from __future__ import annotations
 
@@ -62,7 +62,7 @@ class Settings:
 
     @classmethod
     def load(cls, path: Path | None, overrides: Path | None = None) -> Settings:
-        """supervisor.toml, then the settings changed in the web UI (a second
+        """lich.toml, then the settings changed in the web UI (a second
         TOML file of the same shape, kept where it's writable)."""
         settings = cls()
         for source in (path, overrides):

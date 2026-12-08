@@ -1,5 +1,5 @@
-from supervisor.contract import Contract
-from supervisor.stats import compute, reason_group
+from lich.contract import Contract
+from lich.stats import compute, reason_group
 
 
 def _contract():
