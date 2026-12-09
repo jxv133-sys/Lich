@@ -25,17 +25,20 @@ the settings page). Code ends up in `./projects/<name>`.
 ```powershell
 git clone https://github.com/jxv133-sys/Lich; cd Lich
 py -m pip install -e .
-wsl --install Debian --name lich-sandbox --no-launch
-wsl -d lich-sandbox -u root -- bash "/mnt/c/path/to/Lich/scripts/wsl-sandbox-setup.sh" "C:\path\to\Lich\projects"
-wsl --terminate lich-sandbox
+lich setup-wsl
 lich web --projects projects
 ```
 
-Open `http://localhost:8765` and set `ollama_url` to `http://localhost:11434`.
-The distro sees only the projects folder, can't start Windows programs and runs
-commands as an unprivileged user. For a clean distro on every run, export it
-once (`wsl --export lich-sandbox C:\lich\lich-sandbox.tar`) and set `wsl_base`
-to that file.
+`lich setup-wsl` creates the `lich-sandbox` distro, installs Rust and Python
+in it and locks it down: it sees only the `projects` folder, can't start
+Windows programs and runs commands as an unprivileged user. If WSL wasn't on
+yet, Windows asks for a reboot first; run `lich setup-wsl` again after it. It's
+safe to re-run any time.
+
+Open `http://localhost:8765` and, on the settings page, set `ollama_url` to
+`http://localhost:11434` (if it isn't this PC's address already). For a clean
+distro on every run, `lich setup-wsl` prints the one-line export command; then
+set `wsl_base` to the file it makes.
 
 ## How a project goes
 
@@ -110,7 +113,7 @@ milestone starts with, so it doesn't re-explore the project each time.
 | Back end | Where | Default on |
 |---|---|---|
 | `docker` | a container from `lich-sandbox:latest` (Rust + Python; built by `docker compose up --build`) | Linux |
-| `wsl` | the `lich-sandbox` WSL distro (`scripts/wsl-sandbox-setup.sh`) | Windows |
+| `wsl` | the `lich-sandbox` WSL distro (`lich setup-wsl`) | Windows |
 | `local` | this machine, no isolation; development only | — |
 
 If a project needs something outside its folder (a tool, a link), the agent

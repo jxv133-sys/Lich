@@ -61,7 +61,7 @@ SCHEMA: list[dict] = [
     dict(key="sandbox_image", group="Sandbox", label="Sandbox image (docker)", type="str",
          help="Docker image the agent's commands run in; build it from Dockerfile.sandbox."),
     dict(key="wsl_distro", group="Sandbox", label="WSL distro", type="str",
-         help="Name of the WSL sandbox distro (see scripts/wsl-sandbox-setup.sh)."),
+         help="Name of the WSL sandbox distro (create it with `lich setup-wsl`)."),
     dict(key="wsl_user", group="Sandbox", label="WSL user", type="str",
          help="The unprivileged user commands run as inside the distro."),
     dict(key="wsl_projects_mount", group="Sandbox", label="Projects folder inside WSL", type="str",

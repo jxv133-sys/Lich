@@ -166,6 +166,15 @@ def default_config() -> str:
     return "lich.toml"
 
 
+def cmd_setup_wsl(args, settings) -> int:
+    from .wslsetup import setup_wsl
+
+    if os.name != "nt":
+        print("setup-wsl runs on Windows (in PowerShell); here, use backend = \"docker\" or \"local\".", file=sys.stderr)
+        return 2
+    return setup_wsl(Path(args.projects), settings.wsl_distro, settings.wsl_user, settings.wsl_projects_mount)
+
+
 def cmd_probe(args, settings) -> int:
     from .usage import serve_probe
 
@@ -215,6 +224,10 @@ def main(argv: list[str] | None = None) -> int:
     pr.add_argument("--port", type=int, default=8766)
     pr.add_argument("--ollama", default="http://localhost:11434", help="Ollama on this machine")
     pr.set_defaults(func=cmd_probe)
+
+    ws = sub.add_parser("setup-wsl", help="Windows: create and lock down the WSL sandbox the agent works in")
+    ws.add_argument("--projects", default="projects", help="folder holding the projects (default: ./projects)")
+    ws.set_defaults(func=cmd_setup_wsl)
 
     s = sub.add_parser("status", help="show milestone progress")
     s.add_argument("project")

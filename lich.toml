@@ -33,7 +33,7 @@ loop_guard = true
 [agent]
 # Where the agent's commands run:
 #   "docker": a container from sandbox_image (built by docker compose up --build)
-#   "wsl":    a WSL distro on Windows (set it up with scripts/wsl-sandbox-setup.sh)
+#   "wsl":    a WSL distro on Windows (create it with: lich setup-wsl)
 #   "local":  this machine, no isolation (development only)
 # Default: "wsl" on Windows, "docker" everywhere else.
 # backend = "docker"

@@ -1,26 +1,24 @@
 #!/usr/bin/env bash
-# One-time setup of Lich's WSL sandbox (engine = "lite", backend = "wsl").
-# Run it as root inside a NEW, empty Debian distro, never your everyday one:
+# One-time setup of Lich's WSL sandbox (backend = "wsl"). Run it with
 #
-#   wsl --install Debian --name lich-sandbox --no-launch
-#   wsl -d lich-sandbox -u root -- bash "/mnt/c/path/to/lich/scripts/wsl-sandbox-setup.sh" "C:\path\to\lich\projects"
-#   wsl --terminate lich-sandbox
+#   lich setup-wsl
+#
+# from PowerShell, which creates the distro, copies this script in and runs it
+# as root, then checks the result. Never run it in your everyday distro.
 #
 # What it does:
 #   - installs the Rust and Python toolchains;
 #   - creates an unprivileged user (default: agent; no sudo) that commands run as;
 #   - cuts the distro off from Windows: no C: drive (or any drive) except the
 #     projects folder, which /etc/fstab mounts at /lich/projects, and no
-#     running Windows programs;
-# Optional, so every run starts from a clean copy (set wsl_base in lich.toml):
-#   wsl --export lich-sandbox C:\path\to\lich\lich-sandbox.tar
+#     running Windows programs.
 set -euo pipefail
 
-PROJECTS_WIN="${1:?usage: wsl-sandbox-setup.sh 'C:\\path\\to\\projects' [user]}"
+PROJECTS_WIN="${1:?usage: wsl_setup.sh 'C:\\path\\to\\projects' [user] [mount]}"
 AGENT="${2:-agent}"
-MOUNT=/lich/projects
+MOUNT="${3:-/lich/projects}"
 
-if [ "$(id -u)" != 0 ]; then echo "run as root: wsl -d <distro> -u root -- bash $0 ..." >&2; exit 1; fi
+if [ "$(id -u)" != 0 ]; then echo "run as root (lich setup-wsl does)" >&2; exit 1; fi
 
 echo "== packages"
 apt-get update
@@ -55,9 +53,4 @@ appendWindowsPath = false
 default = $AGENT
 EOF
 
-echo
-echo "Done. Now, in PowerShell:"
-echo "  wsl --terminate lich-sandbox"
-echo "  wsl -d lich-sandbox -- ls $MOUNT          # should list your projects, and nothing else of Windows"
-echo "Optional clean copy per run:  wsl --export lich-sandbox C:\\path\\to\\lich\\lich-sandbox.tar"
-echo "then set wsl_base to that file in lich.toml (or on the settings page)."
+echo "== done"

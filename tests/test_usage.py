@@ -171,3 +171,15 @@ def test_stop_while_paused_ends_the_turn(proj):  # noqa: F811
     assert conv.state.execution_status == "paused"
     assert not any(type(e).__name__ == "ObservationEvent" for e in events)
     assert [m["content"] for m in conv.messages if m["role"] == "tool"] == ["(not run: the run was stopped)"] * 2
+
+
+def test_this_machines_own_address_counts_as_local():
+    import socket
+
+    from lich.usage import _own_addresses, is_local
+
+    assert is_local("http://localhost:11434") and is_local(f"http://{socket.gethostname()}:11434")
+    lan = sorted(a for a in _own_addresses() if a[0].isdigit() and not a.startswith("127.") and a != "0.0.0.0")
+    if lan:
+        assert is_local(f"http://{lan[0]}:11434")
+    assert not is_local("http://192.0.2.77:11434")

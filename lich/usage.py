@@ -146,9 +146,27 @@ def fetch_probe(url: str, timeout: float = 5) -> dict:
         return json.loads(resp.read())
 
 
+def _own_addresses() -> set[str]:
+    import socket
+
+    names = {"localhost", "127.0.0.1", "::1", "0.0.0.0", socket.gethostname().lower()}
+    try:
+        names.update(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    try:  # the address this machine uses on the LAN (no packet is sent)
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("192.0.2.1", 9))
+            names.add(s.getsockname()[0])
+    except OSError:
+        pass
+    return names
+
+
 def is_local(url: str) -> bool:
+    """Does `url` point at this machine (by name, loopback or one of its own addresses)?"""
     host = (urlparse(url).hostname or "").lower()
-    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+    return host in _own_addresses()
 
 
 # --- deciding -------------------------------------------------------------------------

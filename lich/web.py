@@ -880,7 +880,7 @@ def serve(settings: Settings, projects_root: Path, host: str, port: int, goal_fi
     server = ThreadingHTTPServer((host, port), make_handler(app, token))
     server.daemon_threads = True
     shown = "localhost" if host in ("0.0.0.0", "") else host
-    print(f"Supervisor web UI on http://{shown}:{port}  (projects in {app.root})", flush=True)
+    print(f"Lich web UI on http://{shown}:{port}  (projects in {app.root})", flush=True)
     if token:
         print("WEB_TOKEN is set: the page will ask for it once.", flush=True)
     try:

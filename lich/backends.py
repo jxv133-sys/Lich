@@ -8,7 +8,7 @@ it timed out; Sandbox does everything else the same way for all of them.
             projects folder (mounted by its /etc/fstab), Windows programs
             switched off, commands run as an unprivileged user. If `wsl_base`
             is set, the distro is rebuilt from that exported copy for every
-            run, so each run starts clean. See scripts/wsl-sandbox-setup.sh.
+            run, so each run starts clean. Created by `lich setup-wsl`.
     local   this machine, no isolation. For development and tests only.
 """
 
@@ -126,7 +126,7 @@ class WSLBackend:
         if self.base:  # a clean copy for every run
             if not Path(self.base).is_file():
                 raise RuntimeError(f"wsl_base {self.base} does not exist; export the sandbox distro first "
-                                   "(see scripts/wsl-sandbox-setup.sh)")
+                                   "(create it with `lich setup-wsl`)")
             install = self.install_dir or str(Path(self.base).with_suffix("")) + "-live"
             _run([self.wsl, "--unregister", self.distro], 300)  # fails harmlessly if it isn't there
             res = _run([self.wsl, "--import", self.distro, install, self.base, "--version", "2"], 1800)
@@ -135,7 +135,8 @@ class WSLBackend:
                                    f"{(res.stderr or res.stdout).strip()[-800:]}")
         probe = self.execute_command("true", timeout=120)
         if probe.exit_code != 0:
-            raise RuntimeError(f"the WSL sandbox {self.distro} doesn't start: {(probe.stderr or probe.stdout).strip()[-800:]}")
+            raise RuntimeError(f"the WSL sandbox {self.distro} doesn't start: {(probe.stderr or probe.stdout).strip()[-800:]}"
+                               " (create or repair it with `lich setup-wsl` in PowerShell)")
         return self
 
     def __exit__(self, *exc):

@@ -20,7 +20,7 @@ build-backend = "setuptools.build_meta"
 packages = ["lich"]
 
 [tool.setuptools.package-data]
-lich = ["static/*"]
+lich = ["static/*", "wsl_setup.sh"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
