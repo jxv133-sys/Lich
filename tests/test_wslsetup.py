@@ -20,6 +20,8 @@ FAKE = textwrap.dedent('''\
     elif args[0] == "--install":
         if os.environ.get("FAKE_REBOOT") != "1":
             installed.write_text("Ubuntu\\n" + args[args.index("--name") + 1])
+    elif args[0] == "--status":
+        print(os.environ.get("FAKE_STATUS", "Default Version: 2"))
     elif args[0] == "--terminate":
         pass
     elif args[0] == "-d":
@@ -63,3 +65,11 @@ def test_says_to_reboot_when_wsl_was_just_turned_on(tmp_path, monkeypatch):
     out = []
     assert setup_wsl(tmp_path / "projects", "lich-sandbox", "agent", "/lich/projects", wsl=wsl, say=out.append) == 1
     assert "reboot" in out[-1] and not (state / "ran").exists()
+
+
+def test_virtualization_off_in_the_bios_is_named_not_another_reboot(tmp_path, monkeypatch):
+    wsl, state = fake_wsl(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_STATUS", "WSL2 is unable to start since virtualization is not enabled on this machine.")
+    out = []
+    assert setup_wsl(tmp_path / "projects", "lich-sandbox", "agent", "/lich/projects", wsl=wsl, say=out.append) == 1
+    assert "BIOS" in out[-1] and "SVM" in out[-1] and "--install" not in (state / "calls").read_text()

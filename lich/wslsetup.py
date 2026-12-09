@@ -34,10 +34,29 @@ def distros(wsl: str) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()] if code == 0 else []
 
 
+def _blocker(wsl: str) -> str:
+    """Why WSL 2 can't run on this PC at all, from `wsl --status` ("" if it can).
+    Rebooting doesn't fix these, so say what does."""
+    _, status = _wsl(wsl, "--status")
+    low = status.lower()
+    if "virtualization is not enabled" in low or "firmware" in low and "virtualization" in low:
+        return ("WSL can't start: virtualization is off in this PC's BIOS/UEFI. Rebooting won't fix that.\n"
+                "  1. Restart into the firmware settings (admin PowerShell):  shutdown /r /fw /t 0\n"
+                "  2. Turn on SVM Mode (AMD) or Intel Virtualization Technology / VT-x (Intel), usually under\n"
+                "     Advanced / CPU Configuration (or OC / Tweaker); save and exit.\n"
+                "  3. Run `lich setup-wsl` again.\n"
+                "Check: (Get-CimInstance Win32_Processor).VirtualizationFirmwareEnabled should say True.")
+    return ""
+
+
 def setup_wsl(projects: Path, distro: str, user: str, mount: str, wsl: str = "wsl.exe", say=print) -> int:
     projects = Path(projects).resolve()
     projects.mkdir(parents=True, exist_ok=True)
 
+    blocked = _blocker(wsl)
+    if blocked:
+        say(blocked)
+        return 1
     if distro not in distros(wsl):
         say(f"== Installing the {distro} distro (Debian)")
         _wsl(wsl, "--install", "Debian", "--name", distro, "--no-launch", show=True)
