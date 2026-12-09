@@ -12,7 +12,7 @@ from .watchdog import Limits
 
 
 # Settings that no longer exist. Old config files may still have them.
-REMOVED = {"engine", "server_image"}
+REMOVED = {"engine", "server_image", "pause_probe_url"}
 
 
 @dataclass
@@ -71,7 +71,6 @@ class Settings:
     # Step aside while you use the computer Ollama runs on (see usage.py):
     # pause between steps, unload the model, carry on once it's free again.
     pause_on_user: bool = True
-    pause_probe_url: str = ""      # `lich probe` on the Ollama PC, when Lich runs elsewhere
     pause_vram_mb: int = 2500      # VRAM other programs use before the model has to make room
     pause_ram_free_mb: int = 1500  # while you're active: pause below this much free RAM
     pause_cpu_percent: int = 0     # while you're active: pause above this CPU % (0 = off)
@@ -79,6 +78,10 @@ class Settings:
     pause_after: int = 10          # busy this long before pausing
     resume_after: int = 120        # free this long before carrying on
     pause_unload: bool = True      # unload the model while paused, so its VRAM is yours
+    # Your Windows PC running `lich pc` (see winpc.py): real Windows runs for
+    # checks with a `windows:` part, and how busy the PC is, for pausing.
+    windows_pc: str = ""           # e.g. http://192.168.50.95:8766
+    windows_pc_token: str = ""     # printed by `lich pc --setup`
     limits: Limits = field(default_factory=Limits)
 
     @property

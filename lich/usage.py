@@ -10,7 +10,7 @@ What counts as "you" is everything except Ollama: its share of VRAM and RAM
 (from /api/ps) is subtracted, so Lich never pauses because of itself.
 
 Measured on the machine Ollama runs on: here, when Ollama is local, or by
-`lich probe` running on that machine (set `pause_probe_url`).
+`lich pc` running on that machine (set `windows_pc`).
 
     VRAM  other programs use >= pause_vram_mb and the model no longer fits
           next to them (NVIDIA, via nvidia-smi). Applies even if you're on a
@@ -331,47 +331,14 @@ def gate_for(settings, on_change=None, log=print) -> UsageGate | None:
     """The gate for a run, or None if pausing is off or can't measure the right machine."""
     if not settings.pause_on_user:
         return None
-    if settings.pause_probe_url:
-        url = settings.pause_probe_url
+    if settings.windows_pc:
+        url = settings.windows_pc
         measure = lambda: fetch_probe(url)  # noqa: E731
     elif is_local(settings.ollama_url):
         measure = Meter(settings.ollama_url).sample
     else:
-        log("Pause while you use the computer is off: Ollama runs on another machine. Run `lich probe` there "
-            "and set pause_probe_url to it to turn it on.")
+        log("Pause while you use the computer is off: Ollama runs on another machine. Run `lich pc` there "
+            "and set windows_pc (Windows PC address) to it to turn it on.")
         return None
     unload = (lambda: unload_model(settings.ollama_url, settings.model)) if settings.pause_unload else None
     return UsageGate(settings, measure, on_change=on_change, unload=unload)
-
-
-# --- `lich probe`: measurements for a Lich on another machine ---------------------------------
-
-def serve_probe(host: str, port: int, ollama_url: str) -> None:
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-
-    meter = Meter(ollama_url)
-    lock = threading.Lock()
-
-    class Handler(BaseHTTPRequestHandler):
-        def log_message(self, fmt, *args):
-            pass
-
-        def do_GET(self):
-            if self.path.rstrip("/") != "/usage":
-                self.send_error(404)
-                return
-            with lock:
-                body = json.dumps(meter.sample()).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-    server = ThreadingHTTPServer((host, port), Handler)
-    print(f"Lich probe: http://{host}:{port}/usage (measuring this machine, Ollama at {ollama_url}). "
-          "Set pause_probe_url to this address on the machine running Lich.", file=sys.stderr)
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        pass

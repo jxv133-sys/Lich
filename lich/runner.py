@@ -167,8 +167,13 @@ class Supervisor:
         must have run at least one test (if it's cargo test / pytest), and, if
         `baseline` is given, the agent must not have skipped or deleted tests
         since then (see testguard.py)."""
+        from .winpc import split_check
+
+        here, on_windows = split_check(cmd)
         self._hold()
-        res = sandbox.run(cmd, self.settings.check_timeout)
+        res = sandbox.run(here, self.settings.check_timeout) if here else CheckResult(True, 0, "", 0.0)
+        if on_windows is not None and res.passed and not res.infra:
+            res = self._on_windows(res, on_windows)
         if res.infra or not res.passed or not self.settings.test_guard:
             return res
         reason = testguard.zero_tests(res.output)
@@ -179,6 +184,20 @@ class Supervisor:
             if found:
                 return CheckResult(False, 1, res.output + testguard.problems_feedback(found), res.seconds)
         return res
+
+    def _on_windows(self, before: CheckResult, command: str) -> CheckResult:
+        """The `windows:` part of a check, run for real on the Windows PC."""
+        from .winpc import WindowsPC
+
+        s = self.settings
+        if not (s.windows_pc and s.windows_pc_token):
+            return CheckResult(False, -1, before.output, before.seconds, infra=(
+                "this check has a `windows:` part, but no Windows PC is set up. On the PC run `lich pc --setup` "
+                "(as administrator) and `lich pc`, then set the Windows PC address and token on the settings page."))
+        self._hold()
+        res = WindowsPC(s.windows_pc, s.windows_pc_token).run(self.project_dir, command, s.check_timeout)
+        output = (before.output.rstrip() + "\n" if before.output.strip() else "") + f"--- on Windows: {command}\n{res.output}"
+        return CheckResult(res.passed, res.exit_code, output, before.seconds + res.seconds, infra=res.infra)
 
     def _prepare(self, sandbox: Sandbox) -> None:
         """Verify the project folder is mounted, then run setup: the contract's

@@ -101,10 +101,10 @@ def test_measuring_errors_never_hold_the_agent():
 def test_gate_only_measures_the_machine_ollama_runs_on():
     s = Settings(); said = []
     s.ollama_url = "http://192.168.50.95:11434"
-    assert gate_for(s, log=said.append) is None and "lich probe" in said[0]
-    s.pause_probe_url = "http://192.168.50.95:8766"
+    assert gate_for(s, log=said.append) is None and "lich pc" in said[0]
+    s.windows_pc = "http://192.168.50.95:8766"
     assert gate_for(s) is not None
-    s.pause_probe_url, s.ollama_url = "", "http://localhost:11434"
+    s.windows_pc, s.ollama_url = "", "http://localhost:11434"
     assert gate_for(s) is not None
     s.pause_on_user = False
     assert gate_for(s) is None

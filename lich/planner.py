@@ -59,6 +59,22 @@ CHECK_RULES = """Rules for checks (they are run after EVERY step, many times, in
   not just that the code runs.
 """
 
+WINDOWS_RULES = """- A real Windows PC is available for checks. Where it matters that the program works on
+  Windows (a Windows program, or the goal says so), end the check with `&& windows: <command>`:
+  the part before runs in the Linux sandbox and must build the Windows binary
+  (`cargo build --target x86_64-pc-windows-gnu`); the part after runs in cmd.exe on Windows, in a
+  copy of the project folder that includes `target\\x86_64-pc-windows-gnu\\debug\\<name>.exe`
+  (backslashes, no bash). Example:
+  `cargo build --target x86_64-pc-windows-gnu && windows: target\\x86_64-pc-windows-gnu\\debug\\todo.exe --version`
+  Use it only where running on Windows matters (usually one or two milestones, and the last);
+  all other checks stay in the sandbox.
+"""
+
+
+def check_rules(windows: bool) -> str:
+    return CHECK_RULES + (WINDOWS_RULES if windows else "")
+
+
 LOGGING_RULES = """The program must be easy to debug when the user test-runs it later:
 - Debug logging of important steps and of every error, off by default. Rust: the `log` crate
   with `env_logger` (enabled by `RUST_LOG=debug`), plus a `--verbose` flag if it's a CLI.
@@ -107,7 +123,7 @@ def parse_plan(goal: str, text: str) -> Contract:
     return Contract.from_dict(data)
 
 
-def plan(goal: str, ollama_url: str, model: str, timeout: float = 900) -> Contract:
+def plan(goal: str, ollama_url: str, model: str, timeout: float = 900, windows: bool = False) -> Contract:
     response = _post_json(
         ollama_url.rstrip("/") + "/api/chat",
         {
@@ -116,7 +132,7 @@ def plan(goal: str, ollama_url: str, model: str, timeout: float = 900) -> Contra
             "think": False,
             "format": PLAN_SCHEMA,
             "options": {"temperature": 0.3},
-            "messages": [{"role": "user", "content": PLANNER_PROMPT.format(goal=goal, check_rules=CHECK_RULES, logging_rules=LOGGING_RULES)}],
+            "messages": [{"role": "user", "content": PLANNER_PROMPT.format(goal=goal, check_rules=check_rules(windows), logging_rules=LOGGING_RULES)}],
         },
         timeout,
     )
@@ -177,7 +193,7 @@ LOG_EXCERPT = 4000  # chars of the user's logs that go into the milestone itself
 
 def draft_milestone(contract: Contract, description: str, tree: str, ollama_url: str, model: str,
                     title: str = "", instructions: str = "", timeout: float = 900,
-                    report: str = "", logs: str = "") -> dict:
+                    report: str = "", logs: str = "", windows: bool = False) -> dict:
     """One new milestone (title, instructions, check) from a plain-language
     description. If the user already wrote a title/instructions, keep those and
     only fill in what's missing (typically the check command). With `report`/
@@ -197,7 +213,7 @@ def draft_milestone(contract: Contract, description: str, tree: str, ollama_url:
         )
     else:
         request = f"What the user wants next:\n{description}"
-    prompt = DRAFT_PROMPT.format(check_rules=CHECK_RULES, goal=contract.goal, milestones=milestones,
+    prompt = DRAFT_PROMPT.format(check_rules=check_rules(windows), goal=contract.goal, milestones=milestones,
                                  tree=tree, request=request)
     response = _post_json(
         ollama_url.rstrip("/") + "/api/chat",

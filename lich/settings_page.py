@@ -103,9 +103,11 @@ SCHEMA: list[dict] = [
     dict(key="pause_on_user", group="Sharing the PC", label="Pause while I use the computer", type="bool",
          help="When you need the PC Ollama runs on, the agent pauses between steps, the model is unloaded, and "
               "the run carries on once the PC has been free for a while."),
-    dict(key="pause_probe_url", group="Sharing the PC", label="Probe address", type="optstr",
-         help="Only if Lich runs on another machine than Ollama: run `lich probe` on the Ollama PC and put its "
-              "address here, e.g. http://192.168.50.95:8766. Empty = measure this machine."),
+    dict(key="windows_pc", group="Windows PC", label="Windows PC address", type="optstr",
+         help="Where `lich pc` runs on your Windows PC, e.g. http://192.168.50.95:8766. Used for real Windows "
+              "runs (checks with a `windows:` part) and, if Lich runs on another machine, to pause while you use the PC."),
+    dict(key="windows_pc_token", group="Windows PC", label="Windows PC token", type="optstr",
+         help="The token `lich pc --setup` printed on the PC. Needed for Windows runs."),
     dict(key="pause_vram_mb", group="Sharing the PC", label="Other programs' VRAM (MB)", type="int", min=0, max=200_000,
          help="Pause when other programs use this much VRAM and the model no longer fits next to them. 0 = ignore VRAM. "
               "NVIDIA only."),

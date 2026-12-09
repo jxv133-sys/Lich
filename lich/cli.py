@@ -43,7 +43,8 @@ def cmd_plan(args, settings: Settings) -> int:
         return 1
     project.mkdir(parents=True, exist_ok=True)
     print(f"Planning with {settings.model}...", flush=True)
-    contract = plan(args.goal, settings.ollama_url, settings.model, timeout=settings.llm_timeout)
+    contract = plan(args.goal, settings.ollama_url, settings.model, timeout=settings.llm_timeout,
+                    windows=bool(settings.windows_pc))
     path = contract.save(project)
     _print_contract(contract)
     print(f"\nSaved to {path}\nReview and edit it (especially the check commands), then run:")
@@ -113,7 +114,8 @@ def cmd_auto(args, settings: Settings) -> int:
             return 1
         project.mkdir(parents=True, exist_ok=True)
         print(f"Planning '{project}' with {settings.model}...", flush=True)
-        contract = plan(goal, settings.ollama_url, settings.model, timeout=settings.llm_timeout)
+        contract = plan(goal, settings.ollama_url, settings.model, timeout=settings.llm_timeout,
+                        windows=bool(settings.windows_pc))
         contract.save(project)
         if _truthy(os.environ.get("REVIEW_PLAN")):
             _print_contract(contract)
@@ -175,10 +177,12 @@ def cmd_setup_wsl(args, settings) -> int:
     return setup_wsl(Path(args.projects), settings.wsl_distro, settings.wsl_user, settings.wsl_projects_mount)
 
 
-def cmd_probe(args, settings) -> int:
-    from .usage import serve_probe
+def cmd_pc(args, settings) -> int:
+    from . import winpc
 
-    serve_probe(args.host, args.port, args.ollama)
+    if args.setup:
+        return winpc.setup(args.port)
+    winpc.serve(args.host, args.port, args.ollama)
     return 0
 
 
@@ -218,12 +222,13 @@ def main(argv: list[str] | None = None) -> int:
     a = sub.add_parser("auto", help="unattended: plan from goal.md if needed, then run (env: PROJECT, GOAL, GOAL_FILE, REVIEW_PLAN, ON_ESCALATE)")
     a.set_defaults(func=cmd_auto)
 
-    pr = sub.add_parser("probe", help="on the Ollama PC, when Lich runs elsewhere: report how busy this computer is,"
-                                      " so Lich can pause while you use it")
+    pr = sub.add_parser("pc", help="on your Windows PC: run Windows checks for Lich, and report how busy the PC is"
+                                   " so Lich can pause while you use it")
+    pr.add_argument("--setup", action="store_true", help="one time, as administrator: test user, firewall rule, token")
     pr.add_argument("--host", default="0.0.0.0")
     pr.add_argument("--port", type=int, default=8766)
     pr.add_argument("--ollama", default="http://localhost:11434", help="Ollama on this machine")
-    pr.set_defaults(func=cmd_probe)
+    pr.set_defaults(func=cmd_pc)
 
     ws = sub.add_parser("setup-wsl", help="Windows: create and lock down the WSL sandbox the agent works in")
     ws.add_argument("--projects", default="projects", help="folder holding the projects (default: ./projects)")

@@ -10,35 +10,41 @@ Built for Rust and Python projects and for small local models: the agent has
 
 ## Quick start
 
-**Linux server with Docker** (Ollama anywhere on your network):
+The usual setup: Lich and the agent's sandbox on a **Linux server**, Ollama on
+your **Windows gaming PC**, which also runs real Windows tests and tells Lich
+when you're using it.
+
+**1. Linux server** (Docker):
 
 ```bash
 git clone https://github.com/jxv133-sys/Lich && cd Lich
 docker compose up --build -d
 ```
 
-Open `http://<server>:8765`. Set `ollama_url` and `model` in `lich.toml` (or on
-the settings page). Code ends up in `./projects/<name>`.
+Open `http://<server>:8765`; on the settings page set `ollama_url` and `model`.
+Code ends up in `./projects/<name>`.
 
-**One Windows PC** (Lich next to Ollama, the agent in a locked-down WSL distro):
+**2. Windows PC** (Python 3.12+). Install Lich, then set it up once in a
+PowerShell opened **as administrator**:
 
 ```powershell
 git clone https://github.com/jxv133-sys/Lich; cd Lich
 py -m pip install -e .
-lich setup-wsl
-lich web --projects projects
+lich pc --setup
 ```
 
-`lich setup-wsl` creates the `lich-sandbox` distro, installs Rust and Python
-in it and locks it down: it sees only the `projects` folder, can't start
-Windows programs and runs commands as an unprivileged user. If WSL wasn't on
-yet, Windows asks for a reboot first; run `lich setup-wsl` again after it. It's
-safe to re-run any time.
+It creates a hidden standard user `lich-test` that Windows tests run as, a
+folder for them (`C:\lich-runs`), a firewall rule for your LAN only, and prints
+a token. Put the PC's address (`http://<pc>:8766`) and that token in Lich's
+settings page under **Windows PC**. Then, in a normal PowerShell, keep this
+running:
 
-Open `http://localhost:8765` and, on the settings page, set `ollama_url` to
-`http://localhost:11434` (if it isn't this PC's address already). For a clean
-distro on every run, `lich setup-wsl` prints the one-line export command; then
-set `wsl_base` to the file it makes.
+```powershell
+lich pc
+```
+
+Both parts are optional: without the PC, Lich still works, just without
+Windows tests or pausing.
 
 ## How a project goes
 
@@ -83,16 +89,31 @@ overrides it.
 Ollama's own memory is never counted, so Lich doesn't pause because of
 itself. VRAM needs an NVIDIA GPU; keyboard/mouse idle time is read on Windows.
 
-If Lich runs on another machine than Ollama (the Linux server setup), run this
-on the Ollama PC (install Lich there with `py -m pip install -e .`), allow port
-8766 through its firewall, and set
-`pause_probe_url = "http://<ollama-pc>:8766"`:
+This needs `lich pc` running on the PC (see the quick start) when Lich runs on
+another machine; without it, pausing is off and the run log says so.
 
-```powershell
-lich probe
+## Windows tests
+
+Building a Windows `.exe` works on Linux (the sandbox has the
+`x86_64-pc-windows-gnu` target); running it needs Windows. A check can end
+with a part that runs on your PC:
+
+```
+cargo build --target x86_64-pc-windows-gnu && windows: target\x86_64-pc-windows-gnu\debug\todo.exe --version
 ```
 
-Without that, pausing is off and the run log says so.
+The part before `windows:` runs in the sandbox. Lich then sends the project
+(sources, data and the built `.exe`/`.dll` files, nothing else from `target`)
+to `lich pc`, which runs the rest in `cmd.exe`:
+
+- as `lich-test`, a standard user that can't open your files;
+- in a fresh folder under `C:\lich-runs`, deleted afterwards, with anything the
+  command left running killed;
+- hidden (no console window), and only after waiting if you're using the PC.
+
+Once a Windows PC is set, the planner adds these checks only where running on
+Windows matters (usually one or two milestones and the last); everything else
+stays in the sandbox.
 
 ## The agent
 
@@ -130,6 +151,7 @@ matter most:
 | `ollama_url`, `model` | | where your model is |
 | `max_input_tokens` | 34000 | keep well under the model's context window, or Ollama silently cuts prompts |
 | `auto_resolve_after` | 180 | seconds before Lich solves a help request itself; 0 = always wait |
+| `windows_pc`, `windows_pc_token` | | your PC running `lich pc` ([Windows tests](#windows-tests)) |
 | `pause_on_user`, `pause_vram_mb`, `resume_after` | on, 2500, 120 | [sharing the PC](#sharing-the-pc) |
 | `final_review`, `review_rounds` | on, 2 | the end-of-project review |
 | `[limits]` | | when to restart and when to ask you |
@@ -157,6 +179,21 @@ With Docker: `docker compose run --rm lich <command>`.
 | `<project>/AGENTS.md` | the agent's notes |
 | `<project>/.lich-setup.sh` | the project's own sandbox setup |
 | `projects/.lich-settings.toml` | changes made on the settings page |
+
+## Everything on the Windows PC (optional)
+
+Lich can also run on the Windows PC itself, with the agent in a locked-down WSL
+distro instead of Docker. It needs virtualization on in the BIOS (VT-x / SVM),
+and Windows then runs its hypervisor all the time, which can cost a few percent
+in games.
+
+```powershell
+lich setup-wsl
+lich web --projects projects
+```
+
+`lich setup-wsl` creates the `lich-sandbox` distro, installs Rust and Python
+and cuts it off from Windows except the `projects` folder. Safe to re-run.
 
 ## Development
 

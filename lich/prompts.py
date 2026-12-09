@@ -55,6 +55,18 @@ def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = ""
         "This milestone is done when this command exits successfully, run from "
         f"`{where}`:\n```\n{milestone.check}\n```"
     )
+    from .winpc import split_check
+
+    here, on_windows = split_check(milestone.check)
+    if on_windows is not None:
+        parts.append(
+            "The part after `windows:` runs for real on a Windows PC: in cmd.exe (not bash), in a fresh copy of the "
+            "project folder that has your sources and the built Windows binaries "
+            "(target\\x86_64-pc-windows-gnu\\<debug|release>\\*.exe), nothing else from target. "
+            + (f"The part before it (`{here}`) runs here first and must build them. " if here else "")
+            + "Build for Windows with `cargo build --target x86_64-pc-windows-gnu`. You can't run the Windows part "
+            "yourself except through run_check, so keep its output clear and check the Linux build first."
+        )
     parts.append(
         "Rules:\n"
         "- Only work on this milestone. Later milestones come later.\n"

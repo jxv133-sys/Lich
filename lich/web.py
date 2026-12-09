@@ -391,7 +391,8 @@ class App:
         try:
             return draft_milestone(contract, description, file_tree(path), self.settings.ollama_url,
                                    self.settings.model, title=title, instructions=instructions,
-                                   timeout=self.settings.llm_timeout, report=report, logs=logs)
+                                   timeout=self.settings.llm_timeout, report=report, logs=logs,
+                                   windows=bool(self.settings.windows_pc))
         except Exception as exc:
             raise ApiError(HTTPStatus.BAD_GATEWAY, f"drafting failed: {exc}") from exc
 
@@ -585,7 +586,8 @@ class App:
             self._planning[name] = token
         self.bus.publish({"kind": "planning", "project": name, "active": True})
         try:
-            contract = plan(goal, self.settings.ollama_url, self.settings.model, timeout=self.settings.llm_timeout)
+            contract = plan(goal, self.settings.ollama_url, self.settings.model, timeout=self.settings.llm_timeout,
+                            windows=bool(self.settings.windows_pc))
         except Exception as exc:
             if self._planning.get(name) is not token:
                 raise ApiError(HTTPStatus.CONFLICT, "planning was cancelled") from exc
