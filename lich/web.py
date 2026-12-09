@@ -99,7 +99,12 @@ class Job:
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "milestone": getattr(self.supervisor, "_milestone_n", 0) or None,
+            "pause": self._pause(),
         }
+
+    def _pause(self) -> dict:
+        info = getattr(self.supervisor, "pause_info", None)
+        return info() if callable(info) and self.status == "running" else {"paused": False}
 
     def _publish(self) -> None:
         self.app.bus.publish({"kind": "job", "project": self.project, "ts": _now(), **self.to_dict()})
@@ -635,6 +640,13 @@ class App:
         self.job.stop()
         return self.job.to_dict()
 
+    def resume(self) -> dict:
+        """Carry on now, though Lich paused for the user."""
+        if self.job is None or self.job.supervisor is None or not self.job.to_dict()["active"]:
+            raise ApiError(HTTPStatus.CONFLICT, "nothing is running")
+        self.job.supervisor.resume_now()
+        return self.job.to_dict()
+
     def answer(self, action: str, text: str) -> dict:
         if self.job is None:
             raise ApiError(HTTPStatus.CONFLICT, "nothing is running")
@@ -832,6 +844,8 @@ def make_handler(app: App, token: str | None):
                     return self._json(HTTPStatus.OK, app.file(route[1], rel))
                 if method == "POST" and route == ["stop"]:
                     return self._json(HTTPStatus.OK, app.stop())
+                if method == "POST" and route == ["resume"]:
+                    return self._json(HTTPStatus.OK, app.resume())
                 if method == "POST" and route == ["answer"]:
                     body = self._body()
                     return self._json(HTTPStatus.OK, app.answer(str(body.get("action", "")), str(body.get("text", ""))))

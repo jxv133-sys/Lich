@@ -1,0 +1,359 @@
+"""Step aside while you use the computer.
+
+Lich shares the PC with you: the model fills the GPU, builds use CPU and RAM.
+When you need the machine (a game or editor takes VRAM, or you're at the
+keyboard and memory is tight), the gate pauses the agent between steps (a
+reply being written is cut off and redone later), unloads the model so its
+VRAM is yours, and picks up once the machine has been free for a while.
+
+What counts as "you" is everything except Ollama: its share of VRAM and RAM
+(from /api/ps) is subtracted, so Lich never pauses because of itself.
+
+Measured on the machine Ollama runs on: here, when Ollama is local, or by
+`lich probe` running on that machine (set `pause_probe_url`).
+
+    VRAM  other programs use >= pause_vram_mb and the model no longer fits
+          next to them (NVIDIA, via nvidia-smi). Applies even if you're on a
+          controller, which doesn't count as input.
+    RAM   you're active (input in the last pause_idle_seconds; always "active"
+          where idle time can't be read) and less than pause_ram_free_mb
+          would be free without Ollama.
+    CPU   you're active and the CPU is above pause_cpu_percent (0 = off: the
+          agent's own builds count here, since they can't be told apart).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from collections.abc import Callable
+from urllib.parse import urlparse
+
+MB = 1024 * 1024
+ROOM_MB = 512  # spare VRAM the model needs beyond its own size
+
+
+# --- measuring ---------------------------------------------------------------------
+
+def _gpu() -> dict:
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return {}
+    try:
+        out = subprocess.run([exe, "--query-gpu=memory.total,memory.used,utilization.gpu",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5,
+                             **({"creationflags": 0x08000000} if os.name == "nt" else {}))  # no console window
+        total, used, util = (float(x) for x in out.stdout.splitlines()[0].split(","))
+    except Exception:
+        return {}
+    return {"vram_total_mb": total, "vram_used_mb": used, "gpu_percent": util}
+
+
+def _ollama(url: str) -> dict:
+    """What Ollama itself holds: VRAM and RAM of its loaded models, and the largest one."""
+    try:
+        with urllib.request.urlopen(url.rstrip("/") + "/api/ps", timeout=5) as resp:
+            models = json.loads(resp.read()).get("models") or []
+    except Exception:
+        return {}
+    vram = sum(int(m.get("size_vram") or 0) for m in models) / MB
+    ram = sum(max(0, int(m.get("size") or 0) - int(m.get("size_vram") or 0)) for m in models) / MB
+    return {"ollama_vram_mb": vram, "ollama_ram_mb": ram,
+            "models": {m.get("name") or m.get("model", ""): int(m.get("size_vram") or 0) / MB for m in models}}
+
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+
+    class _MEM(ctypes.Structure):
+        _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    class _INPUT(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.UINT), ("dwTime", wintypes.DWORD)]
+
+    def _ram() -> dict:
+        m = _MEM(); m.dwLength = ctypes.sizeof(_MEM)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return {}
+        return {"ram_total_mb": m.ullTotalPhys / MB, "ram_free_mb": m.ullAvailPhys / MB}
+
+    def _cpu_times() -> tuple[float, float] | None:
+        idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+        if not ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+            return None
+        val = lambda ft: (ft.dwHighDateTime << 32) | ft.dwLowDateTime  # noqa: E731
+        return float(val(idle)), float(val(kernel) + val(user))  # kernel time includes idle time
+
+    def _idle_seconds() -> float | None:
+        info = _INPUT(); info.cbSize = ctypes.sizeof(_INPUT)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return None
+        return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000.0
+else:
+    def _ram() -> dict:
+        try:
+            info = dict(line.split(":", 1) for line in open("/proc/meminfo", encoding="ascii"))
+            kb = lambda k: int(info[k].split()[0]) / 1024  # noqa: E731
+            return {"ram_total_mb": kb("MemTotal"), "ram_free_mb": kb("MemAvailable")}
+        except Exception:
+            return {}
+
+    def _cpu_times() -> tuple[float, float] | None:
+        try:
+            fields = [float(x) for x in open("/proc/stat", encoding="ascii").readline().split()[1:]]
+        except Exception:
+            return None
+        return fields[3] + (fields[4] if len(fields) > 4 else 0), sum(fields)
+
+    def _idle_seconds() -> float | None:
+        return None  # no portable way on Linux without a desktop session
+
+
+class Meter:
+    """Samples this machine. CPU % is measured between two calls."""
+
+    def __init__(self, ollama_url: str):
+        self.ollama_url = ollama_url
+        self._last_cpu = _cpu_times()
+
+    def sample(self) -> dict:
+        s: dict = {"at": time.time()}
+        s.update(_gpu())
+        s.update(_ollama(self.ollama_url))
+        s.update(_ram())
+        now = _cpu_times()
+        if now and self._last_cpu and now[1] > self._last_cpu[1]:
+            idle, total = now[0] - self._last_cpu[0], now[1] - self._last_cpu[1]
+            s["cpu_percent"] = round(100 * (1 - idle / total), 1)
+        self._last_cpu = now
+        s["idle_seconds"] = _idle_seconds()
+        return s
+
+
+def fetch_probe(url: str, timeout: float = 5) -> dict:
+    with urllib.request.urlopen(url.rstrip("/") + "/usage", timeout=timeout) as resp:
+        return json.loads(resp.read())
+
+
+def is_local(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host in ("localhost", "127.0.0.1", "::1", "0.0.0.0")
+
+
+# --- deciding -------------------------------------------------------------------------
+
+def busy_reasons(s: dict, settings, model_mb: float) -> list[str]:
+    """Why the machine is busy with your work right now ([] = it isn't)."""
+    reasons = []
+    if s.get("vram_total_mb") and settings.pause_vram_mb:
+        others = max(0.0, s["vram_used_mb"] - s.get("ollama_vram_mb", 0))
+        fits = s["vram_total_mb"] - others >= model_mb + ROOM_MB if model_mb else False
+        if others >= settings.pause_vram_mb and not fits:
+            reasons.append(f"other programs use {others / 1024:.1f} GB of VRAM")
+    idle = s.get("idle_seconds")
+    active = idle is None or idle < settings.pause_idle_seconds
+    if active and s.get("ram_total_mb") and settings.pause_ram_free_mb:
+        free = s["ram_free_mb"] + s.get("ollama_ram_mb", 0)  # as if Ollama weren't there
+        if free < settings.pause_ram_free_mb:
+            reasons.append(f"only {free / 1024:.1f} GB of RAM free")
+    if active and settings.pause_cpu_percent and s.get("cpu_percent", 0) >= settings.pause_cpu_percent:
+        reasons.append(f"CPU at {s['cpu_percent']:.0f}%")
+    return reasons
+
+
+def unload_model(ollama_url: str, model: str) -> None:
+    """Ask Ollama to free the model's memory now (it reloads on the next call)."""
+    req = urllib.request.Request(ollama_url.rstrip("/") + "/api/generate",
+                                 data=json.dumps({"model": model, "keep_alive": 0}).encode(),
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        resp.read()
+
+
+class UsageGate:
+    """Watches the machine in a background thread and holds the agent while
+    you're using it. `wait()` blocks while paused; `paused` is cheap to poll
+    (the agent loop checks it while a reply streams in).
+
+    Pauses after `pause_after` seconds of being busy, resumes after
+    `resume_after` seconds of being free, so a short spike doesn't flap it.
+    """
+
+    def __init__(self, settings, measure: Callable[[], dict], on_change: Callable[[bool, dict], None] | None = None,
+                 unload: Callable[[], None] | None = None, clock: Callable[[], float] = time.monotonic,
+                 interval: float = 5.0):
+        self.settings = settings
+        self.measure = measure
+        self.on_change = on_change or (lambda paused, info: None)
+        self.unload = unload
+        self.clock = clock
+        self.interval = interval
+        self.model_mb = 0.0      # VRAM our model takes when loaded (learned from /api/ps)
+        self.reasons: list[str] = []
+        self.since: float | None = None   # wall time the pause began
+        self.last: dict = {}
+        self.error = ""
+        self._paused_done = 0.0  # seconds of finished pauses
+        self._busy_since: float | None = None
+        self._free_since: float | None = None
+        self._override = False  # "resume now": ignore until the machine is free once
+        self._paused = threading.Event()
+        self._resumed = threading.Event(); self._resumed.set()
+        self._closed = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    @property
+    def paused(self) -> bool:
+        return self._paused.is_set()
+
+    def paused_total(self) -> float:
+        """Seconds spent paused so far, the current pause included."""
+        since = self.since
+        return self._paused_done + (time.time() - since if self.paused and since else 0.0)
+
+    def info(self) -> dict:
+        return {"paused": self.paused, "reasons": self.reasons, "since": self.since,
+                "resume_after": self.settings.resume_after, "sample": self.last, "error": self.error}
+
+    # --- the loop -------------------------------------------------------------
+
+    def start(self) -> UsageGate:
+        self._thread = threading.Thread(target=self._loop, name="usage-gate", daemon=True)
+        self._thread.start()
+        return self
+
+    def close(self) -> None:
+        self._closed.set()
+        self._set(False, [])
+
+    def _loop(self) -> None:
+        while not self._closed.is_set():
+            self.check_now()
+            self._closed.wait(self.interval)
+
+    def check_now(self) -> None:
+        """Take one sample and update the state (the thread calls this)."""
+        try:
+            s = self.measure()
+            self.error = ""
+        except Exception as exc:  # can't measure: never hold the agent because of that
+            self.error = f"{type(exc).__name__}: {exc}"
+            self._busy_since = None
+            if self.paused:
+                self._set(False, [])
+            return
+        self.last = s
+        mine = (s.get("models") or {}).get(self.settings.model)
+        if mine:
+            self.model_mb = mine
+        reasons = busy_reasons(s, self.settings, self.model_mb)
+        now = self.clock()
+        if reasons:
+            self._free_since = None
+            self._busy_since = self._busy_since if self._busy_since is not None else now
+            if self.paused:
+                self.reasons = reasons
+            elif not self._override and now - self._busy_since >= self.settings.pause_after:
+                self._set(True, reasons)
+        else:
+            self._busy_since = None
+            self._override = False
+            self._free_since = self._free_since if self._free_since is not None else now
+            if self.paused and now - self._free_since >= self.settings.resume_after:
+                self._set(False, [])
+
+    def resume_now(self) -> None:
+        """The user says go on: resume, and don't pause again until the machine
+        has been free once."""
+        self._override = True
+        self._set(False, [])
+
+    def _set(self, paused: bool, reasons: list[str]) -> None:
+        if paused == self.paused:
+            return
+        self.reasons = reasons
+        if paused:
+            self.since = time.time()
+            self._resumed.clear()
+            self._paused.set()
+            if self.unload is not None:
+                try:
+                    self.unload()
+                except Exception as exc:
+                    self.error = f"could not unload the model: {exc}"
+            self.on_change(True, self.info())
+        else:
+            info = {**self.info(), "paused_for": time.time() - self.since if self.since else 0}
+            self._paused_done += info["paused_for"]
+            self.since = None
+            self._paused.clear()
+            self._resumed.set()
+            self.on_change(False, info)
+
+    def wait(self, stop: threading.Event | None = None) -> float:
+        """Block while paused (or until `stop` is set). Returns seconds waited."""
+        start = time.monotonic()
+        while self.paused and not (stop is not None and stop.is_set()) and not self._closed.is_set():
+            self._resumed.wait(0.5)
+        return time.monotonic() - start
+
+
+def gate_for(settings, on_change=None, log=print) -> UsageGate | None:
+    """The gate for a run, or None if pausing is off or can't measure the right machine."""
+    if not settings.pause_on_user:
+        return None
+    if settings.pause_probe_url:
+        url = settings.pause_probe_url
+        measure = lambda: fetch_probe(url)  # noqa: E731
+    elif is_local(settings.ollama_url):
+        measure = Meter(settings.ollama_url).sample
+    else:
+        log("Pause while you use the computer is off: Ollama runs on another machine. Run `lich probe` there "
+            "and set pause_probe_url to it to turn it on.")
+        return None
+    unload = (lambda: unload_model(settings.ollama_url, settings.model)) if settings.pause_unload else None
+    return UsageGate(settings, measure, on_change=on_change, unload=unload)
+
+
+# --- `lich probe`: measurements for a Lich on another machine ---------------------------------
+
+def serve_probe(host: str, port: int, ollama_url: str) -> None:
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    meter = Meter(ollama_url)
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_GET(self):
+            if self.path.rstrip("/") != "/usage":
+                self.send_error(404)
+                return
+            with lock:
+                body = json.dumps(meter.sample()).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"Lich probe: http://{host}:{port}/usage (measuring this machine, Ollama at {ollama_url}). "
+          "Set pause_probe_url to this address on the machine running Lich.", file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

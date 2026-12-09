@@ -76,6 +76,7 @@ class Supervisor:
         self._loop = RepetitionDetector()
         self._loop_checked = 0.0
         self._looping = ""  # set when the loop guard cut the current reply off
+        self.gate = None  # usage.UsageGate while a run is going and pausing is on
         # Size of the latest prompt sent to the model: {"tokens", "max"} (web UI)
         self.context: dict | None = None
         self._context_thread: threading.Thread | None = None
@@ -166,6 +167,7 @@ class Supervisor:
         must have run at least one test (if it's cargo test / pytest), and, if
         `baseline` is given, the agent must not have skipped or deleted tests
         since then (see testguard.py)."""
+        self._hold()
         res = sandbox.run(cmd, self.settings.check_timeout)
         if res.infra or not res.passed or not self.settings.test_guard:
             return res
@@ -200,6 +202,56 @@ class Supervisor:
         self.log.chat({"role": "system", "level": "error",
                        "text": f"Sandbox problem (not a project failure): {self.infra_error}"}, milestone=self._milestone_n)
 
+    # --- sharing the computer ----------------------------------------------
+
+    def _start_gate(self, stack: ExitStack) -> None:
+        from .usage import gate_for
+
+        self.gate = gate_for(self.settings, on_change=self._on_pause, log=self.log.say)
+        if self.gate is not None:
+            self.gate.start()
+            stack.callback(self._close_gate)
+
+    def _close_gate(self) -> None:
+        gate, self.gate = self.gate, None
+        if gate is not None:
+            gate.close()
+
+    def _hold(self) -> None:
+        """Wait while the user needs the computer."""
+        if self.gate is not None:
+            self.gate.wait(self._stop)
+
+    def _paused_seconds(self) -> float:
+        return self.gate.paused_total() if self.gate is not None else 0.0
+
+    def _on_pause(self, paused: bool, info: dict) -> None:
+        if paused:
+            why = "; ".join(info["reasons"]) or "the computer is busy"
+            text = (f"Paused: you're using the computer ({why}). "
+                    + ("The model was unloaded to free its memory. " if self.settings.pause_unload else "")
+                    + f"Carrying on once it's been free for {_mins(self.settings.resume_after)}.")
+            self.live.end()  # a reply cut off mid-way is asked again after the pause
+            self._loop.reset()
+        else:
+            text = f"Resumed after {_mins(info.get('paused_for', 0))}: the computer is free again."
+        self.log.say(text)
+        self.log.event("pause" if paused else "resume", reasons=info.get("reasons", []),
+                       seconds=round(info.get("paused_for", 0)))
+        self.log.chat({"role": "system", "level": "info", "text": text}, milestone=self._milestone_n)
+        self.log.publish("usage", **self.pause_info())
+
+    def pause_info(self) -> dict:
+        """For the web UI: whether the run is paused for the user, and why."""
+        if self.gate is None:
+            return {"paused": False}
+        info = self.gate.info()
+        return {"paused": info["paused"], "reasons": info["reasons"], "since": info["since"]}
+
+    def resume_now(self) -> None:
+        if self.gate is not None:
+            self.gate.resume_now()
+
     # --- main loop --------------------------------------------------------
 
     def _agent(self):
@@ -226,6 +278,7 @@ class Supervisor:
             return False
 
         with ExitStack() as stack:
+            self._start_gate(stack)
             try:
                 workspace = stack.enter_context(context)
             except Exception as exc:  # image missing, distro broken, docker down...
@@ -324,6 +377,7 @@ class Supervisor:
         requirements = testguard.suite_checks(self.project_dir) if s.test_guard else []
         try:
             tree, sources = review.gather_sources(self.project_dir, int(s.max_input_tokens * 3 * 0.6))
+            self._hold()
             requirements += review.ask_reviewer(
                 review.review_prompt(self.contract, tree, sources), s.ollama_url, s.model, s.llm_timeout
             )
@@ -407,7 +461,7 @@ class Supervisor:
         s = self.settings
         tools = Tools(self.project_dir, sandbox, sandbox.mount_point,
                       check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout)
-        return LiteConversation(agent, tools, callbacks=[collector.on_event],
+        return LiteConversation(agent, tools, callbacks=[collector.on_event], gate=self.gate,
                                 max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point)
 
     def _run_milestone(self, sandbox: Sandbox, agent, milestone: Milestone) -> None:
@@ -446,7 +500,7 @@ class Supervisor:
                 while True:  # one iteration per turn
                     before = progress.snapshot(self.project_dir)
                     tokens_before = _token_usage(conversation)
-                    started = time.monotonic()
+                    started, paused_before = time.monotonic(), self._paused_seconds()
                     collector.reset()
                     self._loop.reset()
                     self._looping = ""
@@ -469,13 +523,14 @@ class Supervisor:
                         self.log.chat({"role": "system", "level": "error", "text":
                                        f"Cut the agent off: it kept repeating itself while thinking.\nRepeated: \"{self._looping}\""},
                                       milestone=n)
-                    agent_seconds = time.monotonic() - started
+                    # Time paused for the user isn't working time.
+                    agent_seconds = time.monotonic() - started - (self._paused_seconds() - paused_before)
                     tokens = _token_usage(conversation)
                     report.tokens = max(0, tokens["prompt"] + tokens["completion"]
                                         - tokens_before["prompt"] - tokens_before["completion"])
-                    check_started = time.monotonic()
+                    check_started, paused_before = time.monotonic(), self._paused_seconds()
                     check = self._check(sandbox, milestone.check, baseline)
-                    check_seconds = time.monotonic() - check_started
+                    check_seconds = time.monotonic() - check_started - (self._paused_seconds() - paused_before)
                     if check.infra:  # the sandbox broke: that's not the agent's failure to judge
                         raise SandboxError(f"while checking milestone {n} ({milestone.title}): {check.infra}")
                     decision = decide(report, check, milestone.check, state, limits)
@@ -646,6 +701,7 @@ class Supervisor:
         self.log.say(f"Nobody answered: diagnosing '{milestone.title}' automatically (attempt {attempt}).")
         try:
             tree, sources = review.gather_sources(self.project_dir, budget_chars=16_000)
+            self._hold()
             found = rescue.ask_rescuer(
                 rescue.rescue_prompt(
                     goal=self.contract.goal, title=milestone.title, instructions=milestone.instructions,
@@ -722,6 +778,11 @@ def completion_reminder(decision: Decision, notes: bool, drift: list[str]) -> De
     reason = " and ".join((["notes not updated"] if notes else []) + (["sandbox changed outside the project"] if drift else []))
     return Decision(Action.NUDGE, f"check passes; asked the agent to finish up ({reason})",
                     f"The check passes. Before you finish:\n{body}\nThen call finish.")
+
+
+def _mins(seconds: float) -> str:
+    seconds = int(seconds)
+    return f"{seconds} s" if seconds < 90 else f"{round(seconds / 60)} min"
 
 
 def _token_usage(conversation) -> dict:

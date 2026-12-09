@@ -99,6 +99,28 @@ SCHEMA: list[dict] = [
               "and retries with that. 0 = always wait for you."),
     dict(key="auto_resolve_attempts", group="Runs", label="Auto-resolve attempts", type="int", min=0, max=20,
          help="Automatic diagnoses per milestone; after that it's skipped so an unattended run keeps going."),
+    # --- Pause while you use the computer
+    dict(key="pause_on_user", group="Sharing the PC", label="Pause while I use the computer", type="bool",
+         help="When you need the PC Ollama runs on, the agent pauses between steps, the model is unloaded, and "
+              "the run carries on once the PC has been free for a while."),
+    dict(key="pause_probe_url", group="Sharing the PC", label="Probe address", type="optstr",
+         help="Only if Lich runs on another machine than Ollama: run `lich probe` on the Ollama PC and put its "
+              "address here, e.g. http://192.168.50.95:8766. Empty = measure this machine."),
+    dict(key="pause_vram_mb", group="Sharing the PC", label="Other programs' VRAM (MB)", type="int", min=0, max=200_000,
+         help="Pause when other programs use this much VRAM and the model no longer fits next to them. 0 = ignore VRAM. "
+              "NVIDIA only."),
+    dict(key="pause_ram_free_mb", group="Sharing the PC", label="Free RAM below (MB)", type="int", min=0, max=1_000_000,
+         help="While you're at the computer: pause when less than this would be free without Ollama. 0 = ignore RAM."),
+    dict(key="pause_cpu_percent", group="Sharing the PC", label="CPU above (%)", type="int", min=0, max=100,
+         help="While you're at the computer: pause above this CPU load. 0 = off (the agent's own builds count too)."),
+    dict(key="pause_idle_seconds", group="Sharing the PC", label="At the computer if input within (s)", type="int", min=5, max=36000,
+         help="Keyboard or mouse input this recently means you're using it (Windows only; elsewhere you always count as active)."),
+    dict(key="pause_after", group="Sharing the PC", label="Busy for (s) before pausing", type="int", min=0, max=3600,
+         help="So a short spike doesn't pause the run."),
+    dict(key="resume_after", group="Sharing the PC", label="Free for (s) before resuming", type="int", min=0, max=36000,
+         help="How long the PC must be free before the run carries on."),
+    dict(key="pause_unload", group="Sharing the PC", label="Unload the model while paused", type="bool",
+         help="Frees the model's VRAM for you. It reloads when the run carries on."),
     # --- Limits
     dict(key="limits.max_turns_per_conversation", group="Limits", label="Turns per conversation", type="int", min=1, max=100,
          help="After this many turns the milestone restarts in a fresh conversation (long ones confuse small models)."),

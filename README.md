@@ -67,6 +67,30 @@ to that file.
 
 Press **Wait for me** on the help card (or start typing) to stop the countdown.
 
+## Sharing the PC
+
+Lich steps aside when you need the computer Ollama runs on. When other
+programs need the VRAM (a game, say) and the model no longer fits next to them,
+or you're at the keyboard and RAM is short, the agent pauses between steps (a
+half-written reply is redone later) and the model is unloaded so its VRAM is
+yours. Once the PC has been free for 2 minutes the run carries on. Paused time
+doesn't count as working time, and **Resume now** on the project page
+overrides it.
+
+Ollama's own memory is never counted, so Lich doesn't pause because of
+itself. VRAM needs an NVIDIA GPU; keyboard/mouse idle time is read on Windows.
+
+If Lich runs on another machine than Ollama (the Linux server setup), run this
+on the Ollama PC (install Lich there with `py -m pip install -e .`), allow port
+8766 through its firewall, and set
+`pause_probe_url = "http://<ollama-pc>:8766"`:
+
+```powershell
+lich probe
+```
+
+Without that, pausing is off and the run log says so.
+
 ## The agent
 
 | Tool | Does |
@@ -103,6 +127,7 @@ matter most:
 | `ollama_url`, `model` | | where your model is |
 | `max_input_tokens` | 34000 | keep well under the model's context window, or Ollama silently cuts prompts |
 | `auto_resolve_after` | 180 | seconds before Lich solves a help request itself; 0 = always wait |
+| `pause_on_user`, `pause_vram_mb`, `resume_after` | on, 2500, 120 | [sharing the PC](#sharing-the-pc) |
 | `final_review`, `review_rounds` | on, 2 | the end-of-project review |
 | `[limits]` | | when to restart and when to ask you |
 

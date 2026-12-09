@@ -105,6 +105,8 @@
   .ms .meta { font-size: 12px; color: var(--dim); margin-top: 6px; }
 
   .escalation { border-color: var(--warn-line); background: var(--warn-bg); }
+  .pausecard { border-color: var(--line); }
+  .pausecard .row { display: flex; gap: 10px; align-items: center; }
   .escalation h3 { margin: 0 0 6px; color: var(--warn); font-size: 15px; }
   pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border);
     border-radius: 6px; padding: 8px; max-height: 220px; overflow: auto; margin: 6px 0; }
@@ -856,6 +858,11 @@
       <div class="rail" id="p-rail"></div>
       <div class="runline hidden" id="p-runline"></div>
       <div id="p-jobmsg" class="card hidden"></div>
+      <div id="p-pause" class="card pausecard hidden">
+        <div class="row"><span class="grow"><b>Paused while you use the computer</b> <span class="dim" id="pause-since"></span><br>
+          <span id="pause-why"></span></span>
+          <button class="small" id="pause-resume" title="Carry on now; it won't pause again until the computer has been free once">Resume now</button></div>
+      </div>
       <div id="p-review" class="card review hidden"></div>
       <div id="p-esc" class="card escalation hidden">
         <h3>The agent needs your help <span class="dim" style="font-size:12px;font-weight:400" id="esc-since"></span></h3>
@@ -1058,6 +1065,7 @@ function renderJobChip() {
   chip.className = "chip";
   if (!j) { chip.textContent = "idle"; return; }
   if (j.active && j.escalation) { chip.classList.add("waiting"); chip.textContent = `${j.project}: needs your help`; }
+  else if (j.active && j.pause && j.pause.paused) { chip.classList.add("running"); chip.textContent = `${j.project}: paused for you`; }
   else if (j.active) { chip.classList.add("running"); chip.textContent = `${j.project}: ${j.status}`; }
   else if (j.status === "failed") { chip.classList.add("failed"); chip.textContent = `${j.project}: failed`; }
   else chip.textContent = `${j.project}: ${j.status}`;
@@ -1465,6 +1473,7 @@ async function openProject(name, skipConfirm = false) {
   $("#esc-stop").onclick = () => answer("stop");
   $("#esc-hold").onclick = () => holdEscalation(true);
   $("#esc-autonow").onclick = () => answer("auto");
+  $("#pause-resume").onclick = resumeNow;
   // Typing an answer pauses the countdown, so it can't fire mid-sentence.
   $("#esc-text").addEventListener("input", () => { if ($("#esc-text").value.trim()) holdEscalation(false); });
   $("#f-thinking").checked = localStorage.getItem("showThinking") === "1";
@@ -2355,6 +2364,7 @@ function renderProjectChrome() {
     msg.textContent = j.message; msg.classList.remove("hidden");
     msg.style.borderColor = j.status === "failed" ? "var(--bad-line)" : "";
   } else msg.classList.add("hidden");
+  renderPause();
   // escalation
   const esc = here && j.escalation;
   $("#p-esc").classList.toggle("hidden", !esc);
@@ -2439,6 +2449,19 @@ function celebrate() {
   setTimeout(() => rail.classList.remove("celebrate"), 2200);
 }
 
+function renderPause() {
+  const box = $("#p-pause"); if (!box) return;
+  const p = jobHere() && job().pause;
+  box.classList.toggle("hidden", !(p && p.paused));
+  if (!(p && p.paused)) return;
+  $("#pause-why").textContent = (p.reasons && p.reasons.length ? p.reasons.join("; ") : "the computer is busy")
+    + ". The model is unloaded; the run carries on by itself once the computer is free.";
+  $("#pause-since").textContent = p.since ? `(${duration(Date.now() / 1000 - p.since)})` : "";
+}
+async function resumeNow() {
+  try { await api("POST", "/api/resume"); toast("Carrying on.", "ok"); await refreshState(); } catch (e) { toast(e.message); }
+}
+
 function renderRunline() {
   const box = $("#p-runline"); if (!box) return;
   const j = job();
@@ -2449,6 +2472,7 @@ function renderRunline() {
   if (j.active && j.milestone) parts.push(["milestone", `${j.milestone}/${total}`]);
   parts.push([j.active ? "running for" : "ran for", duration(end - j.started_at)]);
   if (j.active && j.escalation && j.escalation.since) parts.push(["waiting on you", duration(Date.now() / 1000 - j.escalation.since)]);
+  if (j.active && j.pause && j.pause.paused && j.pause.since) parts.push(["paused for you", duration(Date.now() / 1000 - j.pause.since)]);
   const nodes = parts.map(([k, v]) => el("span", {}, `${k} `, el("b", { text: v })));
   // How full the model's context is right now (prompt size of its latest call).
   const c = j.active && S.context;
@@ -2461,7 +2485,7 @@ function renderRunline() {
   box.replaceChildren(...nodes);
   box.classList.remove("hidden");
 }
-setInterval(() => { if (S.view === "project" && jobActive()) { renderRunline(); if (job().escalation) { $("#esc-since").textContent = `(waiting ${duration(Date.now() / 1000 - job().escalation.since)})`; renderAutoLine(); } } }, 1000);
+setInterval(() => { if (S.view === "project" && jobActive()) { renderRunline(); renderPause(); if (job().escalation) { $("#esc-since").textContent = `(waiting ${duration(Date.now() / 1000 - job().escalation.since)})`; renderAutoLine(); } } }, 1000);
 function renderAutoLine() {
   const box = $("#esc-auto"); if (!box) return;
   const e = jobHere() && job().escalation;
@@ -2617,6 +2641,7 @@ async function pollEvents() {
             setTimeout(() => openProject(to, true), 0); continue; }
           if (ev.kind === "contract" && ev.deleted) { S.dirty = false; toast(`${ev.project} was deleted.`, "ok"); openWelcome(); refresh = true; continue; }
           if (ev.kind === "stream") { liveStream(ev); continue; }
+          if (ev.kind === "usage") { refresh = true; continue; }
           if (ev.kind === "context") { S.context = { tokens: ev.tokens, max: ev.max }; renderRunline(); if (S.tab === "stats" && S.stats) renderStats(); continue; }
           if (ev.kind === "chat") {
             addChat(ev, true);
@@ -2625,7 +2650,7 @@ async function pollEvents() {
             renderLiveStatus();
           } else addFeed(ev, true);
         }
-        if (["job", "planning", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind)) refresh = true;
+        if (["job", "planning", "contract", "turn", "milestone_start", "skip", "guidance", "review", "usage"].includes(ev.kind)) refresh = true;
         if (ev.kind === "job" && ev.status === "finished" && ev.project === S.current && S.view === "project") setTimeout(celebrate, 700);
         if (["job", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind) && ev.project === S.current) reload = true;
         if (["turn", "escalate", "guidance", "skip", "contract", "job", "review"].includes(ev.kind) && ev.project === S.current) stats = true;

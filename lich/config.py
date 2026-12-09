@@ -68,6 +68,17 @@ class Settings:
     # the milestone so an unattended run keeps going. 0 = always wait for you.
     auto_resolve_after: int = 180
     auto_resolve_attempts: int = 2
+    # Step aside while you use the computer Ollama runs on (see usage.py):
+    # pause between steps, unload the model, carry on once it's free again.
+    pause_on_user: bool = True
+    pause_probe_url: str = ""      # `lich probe` on the Ollama PC, when Lich runs elsewhere
+    pause_vram_mb: int = 2500      # VRAM other programs use before the model has to make room
+    pause_ram_free_mb: int = 1500  # while you're active: pause below this much free RAM
+    pause_cpu_percent: int = 0     # while you're active: pause above this CPU % (0 = off)
+    pause_idle_seconds: int = 120  # input within this long = you're at the computer
+    pause_after: int = 10          # busy this long before pausing
+    resume_after: int = 120        # free this long before carrying on
+    pause_unload: bool = True      # unload the model while paused, so its VRAM is yours
     limits: Limits = field(default_factory=Limits)
 
     @property

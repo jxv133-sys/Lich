@@ -56,6 +56,20 @@ review_rounds = 2
 # auto_resolve_attempts tries it skips the milestone. 0 = always wait for you.
 auto_resolve_after = 180
 auto_resolve_attempts = 2
+# Pause while you use the computer Ollama runs on: when other programs need the
+# VRAM (a game, an editor...), or you're at the keyboard and RAM is short, the
+# agent pauses between steps and the model is unloaded. It carries on once the
+# PC has been free for resume_after seconds. If Lich runs on another machine,
+# run `lich probe` on the Ollama PC and set pause_probe_url to it.
+pause_on_user = true
+# pause_probe_url = "http://192.168.50.95:8766"
+pause_vram_mb = 2500       # other programs' VRAM before the model makes room (NVIDIA)
+pause_ram_free_mb = 1500   # while you're active: pause below this much free RAM
+pause_cpu_percent = 0      # while you're active: pause above this CPU % (0 = off)
+pause_idle_seconds = 120   # input within this long = you're at the computer (Windows)
+pause_after = 10
+resume_after = 120
+pause_unload = true
 
 [limits]
 max_turns_per_conversation = 8

@@ -154,7 +154,7 @@ class LiteAgent:
 
 class LiteConversation:
     def __init__(self, agent: LiteAgent, tools: Tools, callbacks=(), max_iteration_per_run: int = 40,
-                 stuck_detection: bool = True, mount_point: str = "/workspace/project"):
+                 stuck_detection: bool = True, mount_point: str = "/workspace/project", gate=None):
         self.agent = agent
         self.tools = tools
         self.callbacks = list(callbacks)
@@ -167,6 +167,8 @@ class LiteConversation:
         self._ids = itertools.count(1)
         self.usage = {"prompt": 0, "completion": 0, "context": 0}
         self._recent: list[tuple[str, str]] = []  # (call, result) of the last steps, for stuck detection
+        self.gate = gate  # usage.UsageGate: holds the agent while the user needs the computer
+        self._cut_for_pause = False
 
     # --- SDK-like API ---------------------------------------------------------
 
@@ -208,7 +210,15 @@ class LiteConversation:
 
     def _step(self) -> bool:
         """Returns True when the turn is over."""
-        text, thinking, calls = self._ask_model()
+        while True:
+            self._hold()
+            if self._stop.is_set():
+                self.state.execution_status = "paused"
+                return True
+            text, thinking, calls = self._ask_model()
+            if not self._cut_for_pause or self._stop.is_set():
+                break
+            # The user needed the computer mid-reply: that reply is dropped and asked again.
         if self._stop.is_set():
             if text or thinking:
                 self.messages.append({"role": "assistant", "content": text})
@@ -230,6 +240,12 @@ class LiteConversation:
             reasoning = thinking if i == 0 else ""
             if name in END_TOOLS:
                 return self._end(name, args, call_id, thought, reasoning)
+            self._hold()
+            if self._stop.is_set():  # stopped while waiting: every call gets an answer
+                for skipped, _ in parsed[i:]:
+                    self.messages.append({"role": "tool", "tool_name": skipped, "content": "(not run: the run was stopped)"})
+                self.state.execution_status = "paused"
+                return True
             action = ActionEvent(name, ToolAction(**args), call_id, thought, reasoning)
             self._emit(action)
             result = self.tools.call(name, args)
@@ -271,6 +287,7 @@ class LiteConversation:
             "tools": tool_schemas(),
         }
         text, thinking, calls = "", "", []
+        self._cut_for_pause = False
         splitter = ThinkSplitter()
         gen = self.agent.stream(s.ollama_url, payload, s.llm_timeout)
         try:
@@ -296,9 +313,17 @@ class LiteConversation:
                     self.usage["context"] = p + c
                 if self._stop.is_set():
                     break
+                if self.gate is not None and self.gate.paused:
+                    self._cut_for_pause = True
+                    break
         finally:
             gen.close()  # stops Ollama generating if we left early
         return text.strip(), thinking.strip(), calls
+
+    def _hold(self) -> None:
+        """Wait while the user needs the computer (returns at once if not, or on stop)."""
+        if self.gate is not None:
+            self.gate.wait(self._stop)
 
     # --- context ---------------------------------------------------------------------
 

@@ -166,6 +166,13 @@ def default_config() -> str:
     return "lich.toml"
 
 
+def cmd_probe(args, settings) -> int:
+    from .usage import serve_probe
+
+    serve_probe(args.host, args.port, args.ollama)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lich", description=__doc__)
     parser.add_argument(
@@ -201,6 +208,13 @@ def main(argv: list[str] | None = None) -> int:
 
     a = sub.add_parser("auto", help="unattended: plan from goal.md if needed, then run (env: PROJECT, GOAL, GOAL_FILE, REVIEW_PLAN, ON_ESCALATE)")
     a.set_defaults(func=cmd_auto)
+
+    pr = sub.add_parser("probe", help="on the Ollama PC, when Lich runs elsewhere: report how busy this computer is,"
+                                      " so Lich can pause while you use it")
+    pr.add_argument("--host", default="0.0.0.0")
+    pr.add_argument("--port", type=int, default=8766)
+    pr.add_argument("--ollama", default="http://localhost:11434", help="Ollama on this machine")
+    pr.set_defaults(func=cmd_probe)
 
     s = sub.add_parser("status", help="show milestone progress")
     s.add_argument("project")
