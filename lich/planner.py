@@ -112,6 +112,49 @@ def _post_json(url: str, payload: dict, timeout: float) -> dict:
         return json.loads(resp.read().decode())
 
 
+def model_loaded(ollama_url: str, model: str) -> bool | None:
+    """Is the model in memory already (None: can't tell)? Loading it is the
+    slow, silent part of a first call."""
+    try:
+        with urllib.request.urlopen(ollama_url.rstrip("/") + "/api/ps", timeout=5) as resp:
+            names = {m.get("name") or m.get("model") for m in json.loads(resp.read()).get("models") or []}
+    except Exception:
+        return None
+    return model in names
+
+
+def _stream_json(url: str, payload: dict, timeout: float, on_progress, every: float = 0.4) -> dict:
+    """Like _post_json, but streams, reporting progress as it goes:
+    on_progress({"phase": "loading"|"reading"|"writing", "delta": new text, "tokens": n}).
+    on_progress may raise to cancel: closing the connection stops Ollama."""
+    import time
+
+    base = url.rsplit("/api/", 1)[0]
+    loaded = model_loaded(base, payload.get("model", ""))
+    on_progress({"phase": {True: "reading", False: "loading"}.get(loaded, "waiting"), "delta": "", "tokens": 0})
+    req = urllib.request.Request(url, data=json.dumps({**payload, "stream": True}).encode(),
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    text, pending, tokens, last, phase = "", "", 0, 0.0, ""
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        for line in resp:
+            if not line.strip():
+                continue
+            chunk = json.loads(line)
+            if chunk.get("error"):
+                raise RuntimeError(chunk["error"])
+            piece = (chunk.get("message") or {}).get("content") or ""
+            if piece:
+                text += piece; pending += piece; tokens += 1
+            now = time.monotonic()
+            if (pending and (now - last >= every or not phase)) or chunk.get("done"):
+                phase = "writing"
+                on_progress({"phase": "writing", "delta": pending, "tokens": int(chunk.get("eval_count") or tokens)})
+                pending, last = "", now
+            if chunk.get("done"):
+                break
+    return {"message": {"content": text}}
+
+
 def parse_plan(goal: str, text: str) -> Contract:
     """Parse the model's JSON (tolerating fences or stray prose around it)."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
@@ -123,8 +166,11 @@ def parse_plan(goal: str, text: str) -> Contract:
     return Contract.from_dict(data)
 
 
-def plan(goal: str, ollama_url: str, model: str, timeout: float = 900, windows: bool = False) -> Contract:
-    response = _post_json(
+def plan(goal: str, ollama_url: str, model: str, timeout: float = 900, windows: bool = False,
+         on_progress=None) -> Contract:
+    """`on_progress`: see _stream_json (streams the call; without it, one plain request)."""
+    post = (lambda url, payload, timeout: _stream_json(url, payload, timeout, on_progress)) if on_progress else _post_json
+    response = post(
         ollama_url.rstrip("/") + "/api/chat",
         {
             "model": model,

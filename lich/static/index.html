@@ -107,6 +107,10 @@
   .escalation { border-color: var(--warn-line); background: var(--warn-bg); }
   .pausecard { border-color: var(--line); }
   .pausecard .row { display: flex; gap: 10px; align-items: center; }
+  .planlive { margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  .planlive .phase { display: flex; gap: 8px; align-items: center; }
+  .planlive ol { margin: 8px 0 0; padding-left: 20px; }
+  .planlive pre { max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11.5px; margin: 6px 0 0; }
   .escalation h3 { margin: 0 0 6px; color: var(--warn); font-size: 15px; }
   pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); border: 1px solid var(--border);
     border-radius: 6px; padding: 8px; max-height: 220px; overflow: auto; margin: 6px 0; }
@@ -823,7 +827,8 @@
         <button class="primary" id="np-plan">Plan milestones</button>
         <span id="np-status" class="dim"></span>
       </div>
-      <p class="dim" style="font-size:12px;margin:10px 0 0">Planning is one call to your model (about 30 seconds). You review the plan before anything runs.</p>
+      <div id="np-live" class="planlive hidden"></div>
+      <p class="dim" style="font-size:12px;margin:10px 0 0">Planning is one call to your model; you see it write the plan here. You review the plan before anything runs.</p>
     </div>
   </div></div>
 </template>
@@ -1020,7 +1025,7 @@ function duration(sec) {
 async function refreshState() {
   S.state = await api("GET", "/api/state");
   $("#model").textContent = S.state.model;
-  renderSidebar(); renderJobChip(); renderTitle();
+  renderSidebar(); renderJobChip(); renderTitle(); renderPlanLive();
   if (S.view === "project") renderProjectChrome();
 }
 async function loadProject(name, { keepDraft = false } = {}) {
@@ -1055,7 +1060,7 @@ function renderSidebar() {
       onclick: () => { document.body.classList.remove("menu-open"); openProject(p.name); } }, name, meta, bar, more));
   }
   for (const name of S.state.planning) {
-    box.append(el("div", { class: "proj" }, el("div", { class: "name" }, anim("plan"), name), el("div", { class: "dim shimmer", style: "font-size:12px", text: "planning..." }),
+    box.append(el("div", { class: "proj" }, el("div", { class: "name" }, anim("plan"), name), el("div", { class: "dim", style: "font-size:12px", "data-plan": name, text: planSummary(name) }),
       el("button", { class: "small cancel", text: "Cancel", title: "Stop waiting for this plan; it is thrown away when it arrives",
         onclick: async () => { try { await api("POST", `/api/planning/${encodeURIComponent(name)}/cancel`); await refreshState(); } catch (e) { toast(e.message); } } })));
   }
@@ -1063,6 +1068,12 @@ function renderSidebar() {
 function renderJobChip() {
   const chip = $("#jobchip"); const j = job();
   chip.className = "chip";
+  const planning = (S.state && S.state.planning) || [];
+  if ((!j || !j.active) && planning.length) {
+    chip.classList.add("running"); chip.textContent = `planning ${planning[0]}` + (planning.length > 1 ? ` +${planning.length - 1}` : "");
+    chip.title = planSummary(planning[0]); chip.style.cursor = ""; chip.onclick = null; return;
+  }
+  chip.title = "";
   if (!j) { chip.textContent = "idle"; return; }
   if (j.active && j.escalation) { chip.classList.add("waiting"); chip.textContent = `${j.project}: needs your help`; }
   else if (j.active && j.pause && j.pause.paused) { chip.classList.add("running"); chip.textContent = `${j.project}: paused for you`; }
@@ -1427,12 +1438,60 @@ function gaSend() {
   gaAsk(answered.some(a => a.answer) || extra ? "Updating the goal with your answers..." : "Choosing sensible defaults...");
 }
 
+// What the planner is doing right now, from S.state.planning_info (kept up to
+// date by planning_progress events).
+const PLAN_PHASES = {
+  waiting: "Waiting for Ollama to answer...",
+  loading: "Loading the model into memory first (it wasn't loaded; this can take a minute)...",
+  reading: "The model is reading the goal and the rules...",
+  writing: "Writing the plan",
+};
+function planInfo(name) { return ((S.state && S.state.planning_info) || {})[name]; }
+function planTitles(text) { return [...(text || "").matchAll(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map(m => { try { return JSON.parse(`"${m[1]}"`); } catch (e) { return m[1]; } }); }
+function planSummary(name) {
+  const i = planInfo(name); if (!i) return "planning...";
+  const secs = duration(Date.now() / 1000 - i.started), n = planTitles(i.text).length;
+  if (i.phase === "writing") return `writing plan · ${n ? n + " milestone" + (n > 1 ? "s" : "") + " · " : ""}${secs}`;
+  return `${i.phase === "loading" ? "loading model" : i.phase === "reading" ? "reading goal" : "waiting for Ollama"} · ${secs}`;
+}
+function tickPlanning() {
+  document.querySelectorAll("[data-plan]").forEach(n => { n.textContent = planSummary(n.dataset.plan); });
+  renderPlanLive(); renderJobChip();
+}
+function renderPlanLive() {
+  const box = $("#np-live"); if (!box) return;
+  const name = S.planningName, i = name && planInfo(name);
+  if (!i) { box.classList.add("hidden"); return; }
+  box.classList.remove("hidden");
+  const secs = duration(Date.now() / 1000 - i.started);
+  const label = PLAN_PHASES[i.phase] || "Planning...";
+  const titles = planTitles(i.text);
+  const pre = box.querySelector("pre"), open = box.querySelector("details")?.open;
+  const nodes = [
+    el("div", { class: "phase" }, anim("plan"), el("b", { text: label + (i.phase === "writing" ? `: ${(i.tokens || 0).toLocaleString()} tokens` : "") }),
+      el("span", { class: "dim", text: `(${secs})` }), el("span", { class: "grow" }),
+      el("button", { class: "small", text: "Cancel", title: "Stop the model writing this plan",
+        onclick: async () => { try { await api("POST", `/api/planning/${encodeURIComponent(name)}/cancel`); await refreshState(); } catch (e) { toast(e.message); } } })),
+  ];
+  if (titles.length) nodes.push(el("ol", {}, ...titles.map(tt => el("li", { text: tt }))));
+  if (i.text) {
+    const raw = el("pre", { text: i.text });
+    const d = el("details", {}, el("summary", { class: "dim", text: "What the model is writing" }), raw);
+    if (open) d.open = true;
+    nodes.push(d);
+    if (pre && open) requestAnimationFrame(() => { raw.scrollTop = raw.scrollHeight; });
+  }
+  box.replaceChildren(...nodes);
+}
+
 async function planNew() {
   const name = $("#np-name").value.trim(), goal = $("#ga-goal").value.trim();
   if (!goal) return toast("The goal is empty. Write it, or let the assistant draft it.");
   if (!name) { $("#np-name").focus(); return toast("Give the project a folder name."); }
   $("#np-plan").disabled = true;
-  $("#np-status").replaceChildren(anim("plan"), " ", el("span", { class: "shimmer", text: `Planning with ${S.state.model}...` }));
+  S.planningName = name;
+  $("#np-status").replaceChildren(el("span", { text: `Planning with ${S.state.model}` }));
+  setTimeout(refreshState, 300);  // picks up planning_info so the live panel shows at once
   try {
     await api("POST", "/api/projects", { name, goal });
     localStorage.removeItem(GA_KEY);
@@ -1444,6 +1503,9 @@ async function planNew() {
   } catch (e) {
     toast(e.message);
     if (S.view === "new" && $("#np-plan")) { $("#np-plan").disabled = false; $("#np-status").textContent = ""; }
+  } finally {
+    if (S.planningName === name) S.planningName = null;
+    renderPlanLive();
   }
 }
 
@@ -2485,6 +2547,8 @@ function renderRunline() {
   box.replaceChildren(...nodes);
   box.classList.remove("hidden");
 }
+// Planning: keep the elapsed time ticking in the panel, sidebar and chip.
+setInterval(() => { if (S.state && S.state.planning && S.state.planning.length) tickPlanning(); }, 1000);
 setInterval(() => { if (S.view === "project" && jobActive()) { renderRunline(); renderPause(); if (job().escalation) { $("#esc-since").textContent = `(waiting ${duration(Date.now() / 1000 - job().escalation.since)})`; renderAutoLine(); } } }, 1000);
 function renderAutoLine() {
   const box = $("#esc-auto"); if (!box) return;
@@ -2636,6 +2700,15 @@ async function pollEvents() {
       if (last < S.lastEvent) { S.lastEvent = 0; refresh = reload = true; }  // server restarted: our state is stale
       for (const ev of events) {
         S.lastEvent = Math.max(S.lastEvent, ev.id);
+        if (ev.kind === "planning_progress") {
+          const info = S.state && S.state.planning_info;
+          if (info) {
+            const i = info[ev.project] || (info[ev.project] = { text: "", started: ev.started });
+            i.phase = ev.phase; i.tokens = ev.tokens; i.started = ev.started; i.text = (i.text || "") + (ev.delta || "");
+          }
+          tickPlanning();
+          continue;
+        }
         if (S.view === "project" && ev.project === S.current) {
           if (ev.kind === "contract" && ev.renamed_to) { const to = ev.renamed_to; S.dirty = false; refresh = true;
             setTimeout(() => openProject(to, true), 0); continue; }

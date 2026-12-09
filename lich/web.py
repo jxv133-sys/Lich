@@ -251,6 +251,8 @@ class App:
         # name -> token of the request planning it; cancelling drops the entry, and
         # only the request holding the current token may clear it or save a plan.
         self._planning: dict[str, object] = {}
+        # name -> what the planner is doing: {"phase", "started", "tokens", "text"} (web UI)
+        self._planning_info: dict[str, dict] = {}
         self._chatting: set[str] = set()
 
     # --- helpers -------------------------------------------------------
@@ -309,6 +311,7 @@ class App:
             "projects": projects,
             "job": self.job.to_dict() if self.job else None,
             "planning": sorted(self._planning),
+            "planning_info": {k: v for k, v in self._planning_info.items() if k in self._planning},
             "model": self.settings.model,
             "default_goal": self.default_goal(),
             "last_event": self.bus.since(10**12, timeout=0)[1],
@@ -584,10 +587,19 @@ class App:
             if name in self._planning:
                 raise ApiError(HTTPStatus.CONFLICT, "already planning this project")
             self._planning[name] = token
+            info = self._planning_info[name] = {"phase": "waiting", "started": time.time(), "tokens": 0, "text": ""}
         self.bus.publish({"kind": "planning", "project": name, "active": True})
+
+        def progress(p: dict) -> None:
+            if self._planning.get(name) is not token:
+                raise _Cancelled()  # closes the stream: Ollama stops writing
+            info.update(phase=p["phase"], tokens=p["tokens"], text=(info["text"] + p["delta"])[-40_000:])
+            self.bus.publish({"kind": "planning_progress", "project": name, "phase": p["phase"],
+                              "tokens": p["tokens"], "delta": p["delta"], "started": info["started"]})
+
         try:
             contract = plan(goal, self.settings.ollama_url, self.settings.model, timeout=self.settings.llm_timeout,
-                            windows=bool(self.settings.windows_pc))
+                            windows=bool(self.settings.windows_pc), on_progress=progress)
         except Exception as exc:
             if self._planning.get(name) is not token:
                 raise ApiError(HTTPStatus.CONFLICT, "planning was cancelled") from exc
@@ -597,6 +609,8 @@ class App:
                 cancelled = self._planning.get(name) is not token
                 if not cancelled:
                     del self._planning[name]
+                if self._planning_info.get(name) is info:
+                    del self._planning_info[name]
             if not cancelled:
                 self.bus.publish({"kind": "planning", "project": name, "active": False})
         if cancelled:
@@ -654,6 +668,10 @@ class App:
             raise ApiError(HTTPStatus.CONFLICT, "nothing is running")
         self.job.answer(action, text)
         return self.job.to_dict()
+
+
+class _Cancelled(Exception):
+    pass
 
 
 def _review_summary(path: Path) -> str:
