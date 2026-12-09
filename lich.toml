@@ -62,6 +62,7 @@ auto_resolve_attempts = 2
 # PC has been free for resume_after seconds. If Lich runs on another machine,
 # run `lich pc` on the Ollama PC and set windows_pc below.
 pause_on_user = true
+pause_gpu_percent = 40     # games/3D apps keep the GPU this busy -> pause (Windows; 0 = off)
 pause_vram_mb = 2500       # other programs' VRAM before the model makes room (NVIDIA)
 pause_ram_free_mb = 1500   # while you're active: pause below this much free RAM
 pause_cpu_percent = 0      # while you're active: pause above this CPU % (0 = off)

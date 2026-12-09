@@ -111,6 +111,9 @@ SCHEMA: list[dict] = [
     dict(key="pause_vram_mb", group="Sharing the PC", label="Other programs' VRAM (MB)", type="int", min=0, max=200_000,
          help="Pause when other programs use this much VRAM and the model no longer fits next to them. 0 = ignore VRAM. "
               "NVIDIA only."),
+    dict(key="pause_gpu_percent", group="Sharing the PC", label="GPU 3D busy above (%)", type="int", min=0, max=100,
+         help="Pause while games or 3D apps keep the GPU's 3D engine this busy (Ollama doesn't count). Works even "
+              "when VRAM numbers can't tell. 0 = off. Windows only."),
     dict(key="pause_ram_free_mb", group="Sharing the PC", label="Free RAM below (MB)", type="int", min=0, max=1_000_000,
          help="While you're at the computer: pause when less than this would be free without Ollama. 0 = ignore RAM."),
     dict(key="pause_cpu_percent", group="Sharing the PC", label="CPU above (%)", type="int", min=0, max=100,

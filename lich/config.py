@@ -72,6 +72,7 @@ class Settings:
     # pause between steps, unload the model, carry on once it's free again.
     pause_on_user: bool = True
     pause_vram_mb: int = 2500      # VRAM other programs use before the model has to make room
+    pause_gpu_percent: int = 40    # a game/3D app keeps the GPU's 3D engine this busy (Windows)
     pause_ram_free_mb: int = 1500  # while you're active: pause below this much free RAM
     pause_cpu_percent: int = 0     # while you're active: pause above this CPU % (0 = off)
     pause_idle_seconds: int = 120  # input within this long = you're at the computer

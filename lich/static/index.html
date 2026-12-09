@@ -2536,6 +2536,15 @@ function renderRunline() {
   if (j.active && j.escalation && j.escalation.since) parts.push(["waiting on you", duration(Date.now() / 1000 - j.escalation.since)]);
   if (j.active && j.pause && j.pause.paused && j.pause.since) parts.push(["paused for you", duration(Date.now() / 1000 - j.pause.since)]);
   const nodes = parts.map(([k, v]) => el("span", {}, `${k} `, el("b", { text: v })));
+  // Pausing while you use the PC: is it watching, and what does it see?
+  const pz = j.active && j.pause;
+  if (pz && pz.watching) {
+    const state = pz.paused ? "paused for you" : pz.error ? "can't measure" : "free";
+    nodes.push(el("span", { title: `Watching ${pz.where}: ${pz.error ? pz.error + "\n" : ""}${pz.readings || ""}` },
+      "PC ", el("b", { text: state })));
+  } else if (pz && pz.off) {
+    nodes.push(el("span", { title: pz.off }, "PC watch ", el("b", { text: "off" })));
+  }
   // How full the model's context is right now (prompt size of its latest call).
   const c = j.active && S.context;
   if (c && c.tokens) {
@@ -2700,6 +2709,14 @@ async function pollEvents() {
       if (last < S.lastEvent) { S.lastEvent = 0; refresh = reload = true; }  // server restarted: our state is stale
       for (const ev of events) {
         S.lastEvent = Math.max(S.lastEvent, ev.id);
+        if (ev.kind === "usage") {  // what the pause sees, every few seconds during a run
+          const j = job();
+          if (j && j.project === ev.project) {
+            const { kind, ts, id, project, ...pause } = ev;
+            j.pause = pause; renderRunline(); renderPause(); renderJobChip();
+          }
+          continue;
+        }
         if (ev.kind === "planning_progress") {
           const info = S.state && S.state.planning_info;
           if (info) {
@@ -2714,7 +2731,6 @@ async function pollEvents() {
             setTimeout(() => openProject(to, true), 0); continue; }
           if (ev.kind === "contract" && ev.deleted) { S.dirty = false; toast(`${ev.project} was deleted.`, "ok"); openWelcome(); refresh = true; continue; }
           if (ev.kind === "stream") { liveStream(ev); continue; }
-          if (ev.kind === "usage") { refresh = true; continue; }
           if (ev.kind === "context") { S.context = { tokens: ev.tokens, max: ev.max }; renderRunline(); if (S.tab === "stats" && S.stats) renderStats(); continue; }
           if (ev.kind === "chat") {
             addChat(ev, true);
@@ -2723,7 +2739,7 @@ async function pollEvents() {
             renderLiveStatus();
           } else addFeed(ev, true);
         }
-        if (["job", "planning", "contract", "turn", "milestone_start", "skip", "guidance", "review", "usage"].includes(ev.kind)) refresh = true;
+        if (["job", "planning", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind)) refresh = true;
         if (ev.kind === "job" && ev.status === "finished" && ev.project === S.current && S.view === "project") setTimeout(celebrate, 700);
         if (["job", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind) && ev.project === S.current) reload = true;
         if (["turn", "escalate", "guidance", "skip", "contract", "job", "review"].includes(ev.kind) && ev.project === S.current) stats = true;

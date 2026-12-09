@@ -182,6 +182,8 @@ def cmd_pc(args, settings) -> int:
 
     if args.setup:
         return winpc.setup(args.port)
+    if args.check:
+        return winpc.check(settings, args.ollama)
     winpc.serve(args.host, args.port, args.ollama)
     return 0
 
@@ -225,6 +227,7 @@ def main(argv: list[str] | None = None) -> int:
     pr = sub.add_parser("pc", help="on your Windows PC: run Windows checks for Lich, and report how busy the PC is"
                                    " so Lich can pause while you use it")
     pr.add_argument("--setup", action="store_true", help="one time, as administrator: test user, firewall rule, token")
+    pr.add_argument("--check", action="store_true", help="show what the pause sees on this PC, every few seconds")
     pr.add_argument("--host", default="0.0.0.0")
     pr.add_argument("--port", type=int, default=8766)
     pr.add_argument("--ollama", default="http://localhost:11434", help="Ollama on this machine")

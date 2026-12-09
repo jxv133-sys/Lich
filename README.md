@@ -86,8 +86,20 @@ yours. Once the PC has been free for 2 minutes the run carries on. Paused time
 doesn't count as working time, and **Resume now** on the project page
 overrides it.
 
-Ollama's own memory is never counted, so Lich doesn't pause because of
-itself. VRAM needs an NVIDIA GPU; keyboard/mouse idle time is read on Windows.
+It pauses when any of these is true (thresholds on the settings page):
+
+- a game or 3D app keeps the GPU's 3D engine busy (40%+; Windows);
+- other programs need the VRAM and the model no longer fits (NVIDIA);
+- you're at the keyboard or mouse and RAM is short.
+
+Ollama itself never counts, so Lich doesn't pause because of itself. During a
+run, the run line shows **PC free** / **PC paused for you** (hover for the
+readings) or **PC watch off** with the reason. To see what it sees while you
+start a game, run this on the PC:
+
+```powershell
+lich pc --check
+```
 
 This needs `lich pc` running on the PC (see the quick start) when Lich runs on
 another machine; without it, pausing is off and the run log says so.

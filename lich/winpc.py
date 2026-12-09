@@ -305,7 +305,17 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
     token = cfg.get("token", "")
     runner = runner or runner_from_config(cfg)
     meter = Meter(ollama_url)
-    meter_lock = threading.Lock()
+    latest: dict = {"sample": meter.sample()}
+
+    def sample_forever():  # readings take a couple of seconds; serve the latest at once
+        while True:
+            try:
+                latest["sample"] = meter.sample()
+            except Exception as exc:
+                latest["sample"] = {"error": f"{type(exc).__name__}: {exc}"}
+            time.sleep(2)
+
+    threading.Thread(target=sample_forever, name="usage-sampler", daemon=True).start()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, fmt, *args):
@@ -322,8 +332,7 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
         def do_GET(self):
             if self.path.rstrip("/") != "/usage":
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
-            with meter_lock:
-                return self._json(HTTPStatus.OK, meter.sample())
+            return self._json(HTTPStatus.OK, latest["sample"])
 
         def do_POST(self):
             if self.path.rstrip("/") != "/run":
@@ -361,6 +370,26 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
         pass
     finally:
         server.server_close()
+
+
+def check(settings, ollama_url: str, say=print, rounds: int | None = None) -> int:
+    """`lich pc --check`: what Lich's pause sees on this PC, every few
+    seconds, and whether it would pause. Start a game and watch it change."""
+    from .usage import Meter, busy_reasons, describe
+
+    meter, model_mb, n = Meter(ollama_url), 0.0, 0
+    say(f"Watching this PC (Ollama at {ollama_url}, model {settings.model}). Ctrl+C to stop.")
+    try:
+        while rounds is None or n < rounds:
+            s = meter.sample()
+            model_mb = (s.get("models") or {}).get(settings.model) or model_mb
+            reasons = busy_reasons(s, settings, model_mb)
+            say(f"{time.strftime('%H:%M:%S')}  {'BUSY: ' + '; '.join(reasons) if reasons else 'free'}\n          {describe(s, model_mb)}")
+            n += 1
+            time.sleep(1)
+    except KeyboardInterrupt:
+        pass
+    return 0
 
 
 def setup(port: int, say=print) -> int:

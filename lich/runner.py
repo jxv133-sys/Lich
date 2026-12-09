@@ -226,7 +226,12 @@ class Supervisor:
     def _start_gate(self, stack: ExitStack) -> None:
         from .usage import gate_for
 
-        self.gate = gate_for(self.settings, on_change=self._on_pause, log=self.log.say)
+        said: list[str] = []
+        self.gate = gate_for(self.settings, on_change=self._on_pause, on_sample=self._on_sample,
+                             log=lambda text: (said.append(text), self.log.say(text)))
+        self.pause_off = "" if self.gate is not None else (
+            said[0] if said else "Pausing while you use the computer is turned off in settings.")
+        self.log.publish("usage", **self.pause_info())
         if self.gate is not None:
             self.gate.start()
             stack.callback(self._close_gate)
@@ -260,12 +265,21 @@ class Supervisor:
         self.log.chat({"role": "system", "level": "info", "text": text}, milestone=self._milestone_n)
         self.log.publish("usage", **self.pause_info())
 
+    def _on_sample(self) -> None:
+        self.log.publish("usage", **self.pause_info())
+
     def pause_info(self) -> dict:
-        """For the web UI: whether the run is paused for the user, and why."""
-        if self.gate is None:
-            return {"paused": False}
-        info = self.gate.info()
-        return {"paused": info["paused"], "reasons": info["reasons"], "since": info["since"]}
+        """For the web UI: whether the run is paused for the user, why, and
+        what the gate sees (or why it isn't watching)."""
+        gate = self.gate
+        if gate is None:
+            return {"paused": False, "watching": False, "off": getattr(self, "pause_off", "")}
+        from .usage import describe
+
+        info = gate.info()
+        return {"paused": info["paused"], "reasons": info["reasons"], "since": info["since"], "watching": True,
+                "readings": describe(gate.last, gate.model_mb), "error": gate.error,
+                "where": self.settings.windows_pc or "this machine"}
 
     def resume_now(self) -> None:
         if self.gate is not None:

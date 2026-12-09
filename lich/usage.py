@@ -95,6 +95,29 @@ if os.name == "nt":
         val = lambda ft: (ft.dwHighDateTime << 32) | ft.dwLowDateTime  # noqa: E731
         return float(val(idle)), float(val(kernel) + val(user))  # kernel time includes idle time
 
+    _NO_WINDOW = 0x08000000
+
+    def _pids_named(names: set[str]) -> set[int]:
+        try:
+            out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=10,
+                                 creationflags=_NO_WINDOW).stdout
+        except Exception:
+            return set()
+        import csv
+        import io
+        return {int(r[1]) for r in csv.reader(io.StringIO(out)) if len(r) > 1 and r[0].lower() in names and r[1].isdigit()}
+
+    def _gpu3d() -> float | None:
+        """How busy the GPU's 3D engine is, from everything but Ollama and the
+        desktop compositor: games and 3D apps. (Ollama computes on the
+        compute/CUDA engine, so it doesn't count here.) English counter names."""
+        try:
+            out = subprocess.run(["typeperf", r"\GPU Engine(*engtype_3D)\Utilization Percentage", "-sc", "2", "-si", "1"],
+                                 capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW).stdout
+        except Exception:
+            return None
+        return parse_gpu3d(out, _pids_named({"dwm.exe", "ollama.exe", "ollama app.exe", "ollama_llama_server.exe"}))
+
     def _idle_seconds() -> float | None:
         info = _INPUT(); info.cbSize = ctypes.sizeof(_INPUT)
         if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
@@ -119,6 +142,34 @@ else:
     def _idle_seconds() -> float | None:
         return None  # no portable way on Linux without a desktop session
 
+    def _gpu3d() -> float | None:
+        return None
+
+
+def parse_gpu3d(out: str, skip_pids: set[int]) -> float | None:
+    """typeperf's CSV for the GPU Engine 3D counters -> total % over the last
+    sample, leaving out `skip_pids` (Ollama, the desktop compositor)."""
+    import csv
+    import io
+    import re
+
+    rows = [r for r in csv.reader(io.StringIO(out)) if len(r) > 1]
+    if len(rows) < 2 or not rows[0][0].startswith("(PDH-CSV"):
+        return None
+    header, last = rows[0], rows[-1]
+    if len(last) != len(header) or last is header:
+        return None
+    total = 0.0
+    for name, value in zip(header[1:], last[1:]):
+        m = re.search(r"pid_(\d+)_", name)
+        if m and int(m.group(1)) in skip_pids:
+            continue
+        try:
+            total += float(value or 0)
+        except ValueError:
+            pass
+    return round(min(100.0, total), 1)
+
 
 class Meter:
     """Samples this machine. CPU % is measured between two calls."""
@@ -138,6 +189,9 @@ class Meter:
             s["cpu_percent"] = round(100 * (1 - idle / total), 1)
         self._last_cpu = now
         s["idle_seconds"] = _idle_seconds()
+        g3d = _gpu3d()
+        if g3d is not None:
+            s["gpu3d_percent"] = g3d
         return s
 
 
@@ -179,6 +233,8 @@ def busy_reasons(s: dict, settings, model_mb: float) -> list[str]:
         fits = s["vram_total_mb"] - others >= model_mb + ROOM_MB if model_mb else False
         if others >= settings.pause_vram_mb and not fits:
             reasons.append(f"other programs use {others / 1024:.1f} GB of VRAM")
+    if settings.pause_gpu_percent and s.get("gpu3d_percent") is not None and s["gpu3d_percent"] >= settings.pause_gpu_percent:
+        reasons.append(f"a game or 3D app keeps the GPU {s['gpu3d_percent']:.0f}% busy")
     idle = s.get("idle_seconds")
     active = idle is None or idle < settings.pause_idle_seconds
     if active and s.get("ram_total_mb") and settings.pause_ram_free_mb:
@@ -188,6 +244,30 @@ def busy_reasons(s: dict, settings, model_mb: float) -> list[str]:
     if active and settings.pause_cpu_percent and s.get("cpu_percent", 0) >= settings.pause_cpu_percent:
         reasons.append(f"CPU at {s['cpu_percent']:.0f}%")
     return reasons
+
+
+def describe(s: dict, model_mb: float = 0.0) -> str:
+    """What the gate sees, in one line."""
+    if not s:
+        return "no readings yet"
+    parts = []
+    if s.get("gpu3d_percent") is not None:
+        parts.append(f"GPU 3D {s['gpu3d_percent']:.0f}%")
+    if s.get("vram_total_mb"):
+        others = max(0.0, s["vram_used_mb"] - s.get("ollama_vram_mb", 0))
+        parts.append(f"VRAM {s['vram_used_mb'] / 1024:.1f}/{s['vram_total_mb'] / 1024:.1f} GB "
+                     f"(Ollama {s.get('ollama_vram_mb', 0) / 1024:.1f}, others {others / 1024:.1f})")
+    else:
+        parts.append("VRAM unknown (no nvidia-smi)")
+    if s.get("ram_total_mb"):
+        parts.append(f"RAM free {s['ram_free_mb'] / 1024:.1f} GB")
+    if s.get("cpu_percent") is not None:
+        parts.append(f"CPU {s['cpu_percent']:.0f}%")
+    idle = s.get("idle_seconds")
+    parts.append("last input " + (f"{idle:.0f} s ago" if idle is not None else "unknown"))
+    if model_mb:
+        parts.append(f"model needs {model_mb / 1024:.1f} GB")
+    return " · ".join(parts)
 
 
 def unload_model(ollama_url: str, model: str) -> None:
@@ -210,13 +290,14 @@ class UsageGate:
 
     def __init__(self, settings, measure: Callable[[], dict], on_change: Callable[[bool, dict], None] | None = None,
                  unload: Callable[[], None] | None = None, clock: Callable[[], float] = time.monotonic,
-                 interval: float = 5.0):
+                 interval: float = 5.0, on_sample: Callable[[], None] | None = None):
         self.settings = settings
         self.measure = measure
         self.on_change = on_change or (lambda paused, info: None)
         self.unload = unload
         self.clock = clock
         self.interval = interval
+        self.on_sample = on_sample or (lambda: None)
         self.model_mb = 0.0      # VRAM our model takes when loaded (learned from /api/ps)
         self.reasons: list[str] = []
         self.since: float | None = None   # wall time the pause began
@@ -262,6 +343,15 @@ class UsageGate:
 
     def check_now(self) -> None:
         """Take one sample and update the state (the thread calls this)."""
+        try:
+            self._check()
+        finally:
+            try:
+                self.on_sample()
+            except Exception:
+                pass
+
+    def _check(self) -> None:
         try:
             s = self.measure()
             self.error = ""
@@ -327,7 +417,7 @@ class UsageGate:
         return time.monotonic() - start
 
 
-def gate_for(settings, on_change=None, log=print) -> UsageGate | None:
+def gate_for(settings, on_change=None, log=print, on_sample=None) -> UsageGate | None:
     """The gate for a run, or None if pausing is off or can't measure the right machine."""
     if not settings.pause_on_user:
         return None
@@ -341,4 +431,4 @@ def gate_for(settings, on_change=None, log=print) -> UsageGate | None:
             "and set windows_pc (Windows PC address) to it to turn it on.")
         return None
     unload = (lambda: unload_model(settings.ollama_url, settings.model)) if settings.pause_unload else None
-    return UsageGate(settings, measure, on_change=on_change, unload=unload)
+    return UsageGate(settings, measure, on_change=on_change, unload=unload, on_sample=on_sample)

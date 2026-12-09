@@ -183,3 +183,45 @@ def test_this_machines_own_address_counts_as_local():
     if lan:
         assert is_local(f"http://{lan[0]}:11434")
     assert not is_local("http://192.0.2.77:11434")
+
+
+TYPEPERF = '''
+"(PDH-CSV 4.0)","\\\\PC\\GPU Engine(pid_1200_luid_0x0_0x1_phys_0_eng_0_engtype_3D)\\Utilization Percentage","\\\\PC\\GPU Engine(pid_4400_luid_0x0_0x1_phys_0_eng_0_engtype_3D)\\Utilization Percentage","\\\\PC\\GPU Engine(pid_900_luid_0x0_0x1_phys_0_eng_0_engtype_3D)\\Utilization Percentage"
+"12/09/2026 21:00:00.100","0.000000","0.000000","0.000000"
+"12/09/2026 21:00:01.100","4.500000","71.250000","0.000000"
+The command completed successfully.
+'''
+
+
+def test_gpu_3d_engine_counts_games_but_not_the_desktop():
+    from lich.usage import parse_gpu3d
+
+    assert parse_gpu3d(TYPEPERF, skip_pids={1200}) == 71.2         # dwm (1200) left out; the game (4400) counts
+    assert parse_gpu3d(TYPEPERF, skip_pids=set()) == 75.8
+    assert parse_gpu3d("Error: no such counter", set()) is None
+
+
+def test_a_busy_gpu_pauses_even_when_vram_looks_fine():
+    s = Settings()
+    gaming = sample(gpu3d_percent=85)                                # VRAM says nothing (card simply full)
+    assert busy_reasons(gaming, s, 10 * GB) == ["a game or 3D app keeps the GPU 85% busy"]
+    assert busy_reasons(sample(gpu3d_percent=12), s, 10 * GB) == []  # a video or the desktop: fine
+
+
+def test_readings_are_described_and_reported_each_sample():
+    from lich.usage import describe
+
+    text = describe(sample(gpu3d_percent=7), 10 * GB)
+    assert "GPU 3D 7%" in text and "others 1.0" in text and "last input 5 s ago" in text and "model needs 10.0 GB" in text
+    seen = []
+    gate = UsageGate(Settings(), lambda: sample(), on_sample=lambda: seen.append(1))
+    gate.check_now(); gate.check_now()
+    assert seen == [1, 1]
+
+
+def test_pc_check_prints_what_the_pause_sees():
+    from lich import winpc
+
+    out = []
+    winpc.check(Settings(), "http://127.0.0.1:9", say=out.append, rounds=1)
+    assert "free" in out[-1] or "BUSY" in out[-1]
