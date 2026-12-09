@@ -10,7 +10,7 @@ docs/check-execution.md). The causes, each handled here:
    project folder (a symlink, a globally installed package, a tool). Checks
    that depend on that pass in the agent's sandbox and fail in any fresh one
    (a resumed run, a review-only run). `fingerprint()`/`drift()` record such
-   changes so they can be declared (in the project's `.openhands/setup.sh`,
+   changes so they can be declared (in the project's `.lich-setup.sh`,
    which every fresh sandbox runs) and so a review can tell "the environment
    differs" from "the project regressed".
 2. Silent setup failures. Setup errors used to be logged and ignored, so
@@ -32,7 +32,8 @@ from pathlib import Path
 
 from .watchdog import CheckResult
 
-AGENT_SETUP = ".openhands/setup.sh"  # OpenHands' convention: run at every sandbox start
+AGENT_SETUP = ".lich-setup.sh"  # the project's own setup: run at every sandbox start
+OLD_AGENT_SETUP = ".openhands/setup.sh"  # still honored for older projects
 _TOKEN_DIR = ".lich"
 
 # Exit codes the wrapper reserves for "the environment isn't usable", always
@@ -76,7 +77,7 @@ class Sandbox:
 
     def prepare(self, setup: list[str]) -> None:
         """Verify the mount, run setup (the contract's, then the project's
-        own .openhands/setup.sh), and record the environment. Raises
+        own .lich-setup.sh), and record the environment. Raises
         SandboxError, with the evidence, if any step fails."""
         token_file = self.project_dir / self.token
         token_file.parent.mkdir(parents=True, exist_ok=True)
@@ -87,8 +88,10 @@ class Sandbox:
             if probe.infra:
                 raise SandboxError(probe.infra)
             commands = list(setup)
-            if (self.project_dir / AGENT_SETUP).is_file():
-                commands.append(f"bash {shlex.quote(AGENT_SETUP)}")
+            for script in (AGENT_SETUP, OLD_AGENT_SETUP):
+                if (self.project_dir / script).is_file():
+                    commands.append(f"bash {shlex.quote(script)}")
+                    break
             for cmd in commands:
                 res = self.run(cmd, timeout=self.setup_timeout)
                 self.setup_log.append({"cmd": cmd, "exit_code": res.exit_code, "output": res.output[-2000:]})

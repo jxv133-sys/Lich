@@ -1,6 +1,5 @@
-# The lite engine's sandbox (engine = "lite", backend = "docker"): Rust and
-# Python toolchains and nothing else. About 1.5 GB, versus ~6 GB for the
-# OpenHands agent-server image.
+# The sandbox the agent's commands run in (backend = "docker"): Rust and
+# Python toolchains and nothing else.
 #
 #   docker build -f Dockerfile.sandbox -t lich-sandbox:latest .
 #

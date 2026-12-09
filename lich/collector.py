@@ -1,4 +1,4 @@
-"""Turns the OpenHands event stream for one turn into a TurnReport.
+"""Turns the agent's event stream for one turn into a TurnReport.
 
 Matches events by class name and attributes instead of importing SDK classes,
 so it is testable without the SDK and tolerant of SDK refactors.

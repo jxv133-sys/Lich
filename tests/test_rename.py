@@ -33,3 +33,18 @@ def test_old_config_file_is_still_found(tmp_path, monkeypatch):
     assert default_config() == "lich.toml"
     monkeypatch.setenv("SUPERVISOR_CONFIG", "/x/old.toml")
     assert default_config() == "/x/old.toml"
+
+
+def test_old_openhands_settings_are_ignored_not_errors(tmp_path):
+    from lich.config import Settings
+
+    cfg = tmp_path / "lich.toml"
+    cfg.write_text('[agent]\nengine = "openhands"\nserver_image = "x"\nbackend = "local"\n')
+    assert Settings.load(cfg).backend == "local"
+
+
+def test_no_openhands_imports():
+    import pathlib, re
+
+    for f in pathlib.Path(__file__).parent.parent.joinpath("lich").glob("*.py"):
+        assert not re.search(r"^\s*(from|import) openhands", f.read_text(), re.M), f.name

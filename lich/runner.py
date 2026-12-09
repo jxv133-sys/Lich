@@ -1,9 +1,9 @@
-"""Drives OpenHands (via its SDK) milestone by milestone, applying the watchdog.
+"""Drives Lich's agent (harness.py) milestone by milestone, applying the watchdog.
 
-The agent runs inside a Docker sandbox (OpenHands agent-server image) with the
-project folder mounted at /workspace/project. The supervisor runs on the host,
-reads the project files directly to measure progress, and runs each
-milestone's check inside the same sandbox, so it sees exactly what the agent sees.
+The agent's commands run in a sandbox back end (backends.py: a Docker
+container, a WSL distro, or this machine) with the project folder mounted.
+The supervisor reads the project files directly to measure progress, and runs
+each milestone's check in the same sandbox, so it sees exactly what the agent sees.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from .log import RunLog
 from .loopguard import RepetitionDetector
 from .sandbox import Sandbox, SandboxError
 from .sandbox import missing as env_missing
-from .prompts import NOTES_FILE, PROJECT_DIR, handoff_note, milestone_prompt
+from .prompts import NOTES_FILE, handoff_note, milestone_prompt
 from .watchdog import Action, CheckResult, Decision, MilestoneState, TurnEnd, decide
 
 
@@ -180,11 +180,11 @@ class Supervisor:
 
     def _prepare(self, sandbox: Sandbox) -> None:
         """Verify the project folder is mounted, then run setup: the contract's
-        commands and the project's own .openhands/setup.sh. Any failure raises
+        commands and the project's own .lich-setup.sh. Any failure raises
         SandboxError: no check runs in a sandbox that isn't ready."""
         n = len(self.contract.setup)
         self.log.say(f"Preparing the sandbox: checking the project folder is mounted, then {n} setup command(s)"
-                     " and .openhands/setup.sh if the project has one.")
+                     " and .lich-setup.sh if the project has one.")
         try:
             sandbox.prepare(self.contract.setup)
         finally:
@@ -202,39 +202,8 @@ class Supervisor:
 
     # --- main loop --------------------------------------------------------
 
-    def _openhands(self):
-        """(agent, workspace context manager, mount point) for engine = openhands."""
-        from pydantic import SecretStr
-
-        from openhands.sdk import LLM
-        from openhands.tools.preset.default import get_default_agent
-        from openhands.workspace import DockerWorkspace
-
-        s = self.settings
-        sampling = {k: v for k, v in (("top_p", s.top_p), ("top_k", s.top_k)) if v is not None}
-        llm = LLM(
-            **sampling,
-            # Not a field of the SDK's LLM; sent to Ollama in the request body.
-            litellm_extra_body={"presence_penalty": s.presence_penalty} if s.presence_penalty else {},
-            usage_id="agent",
-            model=f"openai/{s.model}",
-            base_url=s.openai_base_url,
-            api_key=SecretStr("ollama"),  # Ollama ignores it, but the client wants one
-            max_input_tokens=s.max_input_tokens,
-            max_output_tokens=s.max_output_tokens,
-            temperature=s.temperature,
-            timeout=s.llm_timeout,
-            stream=s.stream,  # token deltas for the live view in the web UI's chat
-        )
-        agent = get_default_agent(llm=llm, cli_mode=True)
-        mount_source = host_path(str(self.project_dir))
-        self.log.say(f"Starting sandbox ({s.server_image}), mounting {mount_source} at {PROJECT_DIR}")
-        workspace = DockerWorkspace(server_image=s.server_image, working_dir=PROJECT_DIR,
-                                    volumes=[f"{mount_source}:{PROJECT_DIR}"])
-        return agent, workspace, PROJECT_DIR
-
-    def _lite(self):
-        """(agent, back end context manager, mount point) for engine = lite."""
+    def _agent(self):
+        """(agent, back end context manager, mount point)."""
         from .backends import open_backend
         from .harness import LiteAgent
 
@@ -242,7 +211,7 @@ class Supervisor:
         backend = open_backend(s, self.project_dir, host_path)
         where = {"docker": f"a container from {s.sandbox_image}", "wsl": f"the WSL distro {s.wsl_distro}"
                  + (" (fresh copy)" if s.wsl_base else ""), "local": "this machine (no isolation)"}[s.backend]
-        self.log.say(f"Lite engine: commands run in {where}; the project is at {backend.mount_point} there.")
+        self.log.say(f"Commands run in {where}; the project is at {backend.mount_point} there.")
         return LiteAgent(s), backend, backend.mount_point
 
     def run(self) -> bool:
@@ -251,7 +220,7 @@ class Supervisor:
             self.log.say("All milestones are already done.")
             return True
         try:
-            agent, context, mount = self._lite() if s.engine == "lite" else self._openhands()
+            agent, context, mount = self._agent()
         except (RuntimeError, ValueError) as exc:
             self._infra(SandboxError(str(exc)))
             return False
@@ -410,7 +379,7 @@ class Supervisor:
                     lines.append(f"- {what}: {e['detail']}")
             text = ("Final review: environment problems, not project regressions. These checks can't be judged in "
                     "this sandbox:\n" + "\n".join(lines) + "\nDeclare what the project needs outside its folder in "
-                    ".openhands/setup.sh (or the plan's setup commands), then run the review again.")
+                    ".lich-setup.sh (or the plan's setup commands), then run the review again.")
         elif report["verdict"] == "regressions":
             names = ", ".join(f"{r['milestone']}. {r['title']}" for r in report["regressions"])
             text = f"Final review: {len(report['regressions'])} finished milestone(s) are broken again: {names}."
@@ -431,20 +400,15 @@ class Supervisor:
                        error=report["error"])
 
     def _conversation_for(self, sandbox: Sandbox, agent, collector: TurnCollector, milestone: Milestone, baseline):
-        """A fresh conversation with the configured engine."""
+        """A fresh conversation with the agent."""
+        from .harness import LiteConversation
+        from .tools import Tools
+
         s = self.settings
-        if s.engine == "lite":
-            from .harness import LiteConversation
-            from .tools import Tools
-
-            tools = Tools(self.project_dir, sandbox, sandbox.mount_point,
-                          check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout)
-            return LiteConversation(agent, tools, callbacks=[collector.on_event],
-                                    max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point)
-        from openhands.sdk import Conversation
-
-        return Conversation(agent=agent, workspace=sandbox.workspace, callbacks=[collector.on_event],
-                            max_iteration_per_run=s.iterations_per_turn, stuck_detection=True)
+        tools = Tools(self.project_dir, sandbox, sandbox.mount_point,
+                      check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout)
+        return LiteConversation(agent, tools, callbacks=[collector.on_event],
+                                max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point)
 
     def _run_milestone(self, sandbox: Sandbox, agent, milestone: Milestone) -> None:
         n = self.contract.index_of(milestone)
@@ -742,7 +706,7 @@ def env_reminder(drift: list[str]) -> str:
         "this sandbox has changes outside the project folder that a fresh sandbox won't have:\n"
         f"{listed}\n  The final review and any resumed run start from a fresh sandbox, so a check that needs "
         "these would fail there. If the project or its checks need them, put the commands that create them in "
-        "`.openhands/setup.sh` (it runs in every fresh sandbox); otherwise make the project work without them."
+        "`.lich-setup.sh` (it runs in every fresh sandbox); otherwise make the project work without them."
     )
 
 
@@ -762,41 +726,11 @@ def completion_reminder(decision: Decision, notes: bool, drift: list[str]) -> De
 
 def _token_usage(conversation) -> dict:
     """Cumulative LLM tokens of this conversation so far, and `context`: how
-    full the agent's context is (its latest call's prompt + reply). Zeros if
-    the SDK doesn't report them.
-
-    With a Docker sandbox the agent-server sends a stats *snapshot* that drops
-    the per-call token list, so `context` comes from the accumulated usage's
-    `per_turn_token` (the SDK keeps the latest call's size there "for
-    calculating context usage"), read from the agent's own LLM ("agent"), not
-    the combined total, whose last call may be the history summarizer's.
-    """
-    usage = getattr(conversation, "token_usage", None)
-    if callable(usage):  # the lite engine counts tokens itself (Ollama reports them per call)
-        return usage()
+    full the agent's context is (its latest call's prompt + reply)."""
     try:
-        stats = conversation.conversation_stats
-        combined = stats.get_combined_metrics().accumulated_token_usage
+        return conversation.token_usage()
     except Exception:
         return {"prompt": 0, "completion": 0, "context": 0}
-    context = 0
-    try:
-        agent_metrics = (getattr(stats, "usage_to_metrics", None) or {}).get("agent")
-        if agent_metrics is not None:
-            latest = getattr(agent_metrics, "token_usages", None)
-            if latest:  # full metrics (local conversations): exact prompt size
-                context = int(getattr(latest[-1], "prompt_tokens", 0) or 0)
-            elif agent_metrics.accumulated_token_usage is not None:
-                context = int(agent_metrics.accumulated_token_usage.per_turn_token or 0)
-        if not context and combined is not None:
-            context = int(getattr(combined, "per_turn_token", 0) or 0)
-    except Exception:
-        pass
-    return {
-        "prompt": int(getattr(combined, "prompt_tokens", 0) or 0),
-        "completion": int(getattr(combined, "completion_tokens", 0) or 0),
-        "context": context,
-    }
 
 
 def _status_of(conversation) -> str:

@@ -1,4 +1,4 @@
-"""Where the lite engine's commands run. Each back end runs one shell line
+"""Where the agent's commands run. Each back end runs one shell line
 (Sandbox.wrap builds it) and returns stdout, stderr, exit code and whether
 it timed out; Sandbox does everything else the same way for all of them.
 
@@ -159,7 +159,7 @@ def wsl_mount_point(project_dir: Path, projects_mount: str) -> str:
 
 
 def open_backend(settings, project_dir: Path, host_path=lambda p: p):
-    """The configured back end (a context manager) for the lite engine."""
+    """The configured back end (a context manager)."""
     kind = settings.backend
     if kind == "local":
         return LocalBackend(project_dir)

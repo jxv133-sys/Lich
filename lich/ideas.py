@@ -35,7 +35,7 @@ TOOL_RESULT_CHARS = 8000
 FETCH_BYTES = 400_000
 
 SYSTEM_PROMPT = """You are a brainstorming partner for a developer who builds Rust and Python projects with a
-local coding agent (OpenHands, kept on track by a supervisor that checks every milestone with
+local coding agent (Lich, kept on track by a supervisor that checks every milestone with
 real tests). Help them find and sharpen ideas worth building: suggest concrete projects, weigh
 scope (a local model does best with small, testable steps), point out risks, and build on what
 they already have.

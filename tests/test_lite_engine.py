@@ -41,7 +41,7 @@ def scripted(*replies):
 
 def lite_settings(**kw):
     s = Settings()
-    s.engine, s.backend, s.final_review, s.notes = "lite", "local", False, False
+    s.backend, s.final_review, s.notes = "local", False, False
     for k, v in kw.items():
         setattr(s, k, v)
     return s

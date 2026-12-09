@@ -11,7 +11,7 @@ import subprocess
 
 import pytest
 
-from lich.sandbox import AGENT_SETUP, Sandbox, SandboxError, describe, missing
+from lich.sandbox import AGENT_SETUP, OLD_AGENT_SETUP, Sandbox, SandboxError, describe, missing
 
 
 class Result:
@@ -72,11 +72,22 @@ def test_reproduces_the_false_regression_and_explains_it(world):
 
 def test_project_setup_script_makes_fresh_sandboxes_equivalent(world):
     proj, sysroot = world
-    (proj / ".openhands").mkdir()
     (proj / AGENT_SETUP).write_text(f"ln -sfn {proj} {sysroot}/app\n")
-    fresh = sandbox(proj, sysroot); fresh.prepare([])  # runs .openhands/setup.sh
+    fresh = sandbox(proj, sysroot); fresh.prepare([])  # runs .lich-setup.sh
     assert fresh.run(check_via_app(sysroot), 60).passed
     assert fresh.drift() == []  # the link is part of the declared environment now
+
+
+def test_old_openhands_setup_script_still_runs_unless_there_is_a_new_one(world):
+    proj, sysroot = world
+    (proj / ".openhands").mkdir()
+    (proj / OLD_AGENT_SETUP).write_text(f"touch {sysroot}/old\n")
+    sandbox(proj, sysroot).prepare([])
+    assert (sysroot / "old").exists()
+    (sysroot / "old").unlink()
+    (proj / AGENT_SETUP).write_text(f"touch {sysroot}/new\n")
+    sandbox(proj, sysroot).prepare([])
+    assert (sysroot / "new").exists() and not (sysroot / "old").exists()
 
 
 def test_unmounted_project_folder_is_an_infrastructure_error(world, tmp_path):

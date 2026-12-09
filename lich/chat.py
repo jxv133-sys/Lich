@@ -1,7 +1,7 @@
-"""Turn OpenHands SDK events into chat records for the web UI's live chat.
+"""Turn the agent's events into chat records for the web UI's live chat.
 
-Like collector.py, events are matched by class name and attributes (no SDK
-imports), so this is testable with plain fakes and tolerant of SDK refactors.
+Like collector.py, events are matched by class name and attributes, so
+this is testable with plain fakes.
 
 Record shapes (all have "role"; long text is truncated):
   {"role": "supervisor", "text"}                 message sent to the agent
@@ -22,7 +22,7 @@ OUTPUT_LIMIT = 6000
 ARG_LIMIT = 6000
 
 
-TERMINAL_TOOLS = ("terminal", "execute_bash", "bash", "run")  # "run": the lite engine
+TERMINAL_TOOLS = ("run", "terminal", "execute_bash", "bash")  # older names: runs logged before Lich
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][A-Za-z0-9]|\x1b[=>]")
 _META_RE = re.compile(r"^\[(?:Current working directory|Python interpreter|Command finished with exit code|"
                       r"The command completed|The command has no new output)[^\n]*\]\s*$")
@@ -87,7 +87,7 @@ def summarize_call(tool: str, args: dict) -> str:
     """One line describing a tool call: `$ cargo build`, `create src/main.rs`..."""
     if "command" in args and tool in TERMINAL_TOOLS:
         return f"$ {args['command']}"
-    lite = {"read_file": "view", "write_file": "write", "edit_file": "edit"}  # the lite engine's tools
+    lite = {"read_file": "view", "write_file": "write", "edit_file": "edit"}
     if tool in lite and "path" in args:
         return f"{lite[tool]} {args['path']}"
     if tool == "search":

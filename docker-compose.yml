@@ -15,9 +15,8 @@ services:
     image: lich:latest
     command: ["web"]
     restart: unless-stopped
-    # Host networking: the supervisor reaches the agent sandbox it starts on
-    # localhost:<port>, and Ollama on your LAN. The web UI listens on the
-    # host's port 8765 directly (change with WEB_PORT). Linux only.
+    # Host networking: Lich reaches Ollama on your LAN, and the web UI listens
+    # on the host's port 8765 directly (change with WEB_PORT). Linux only.
     network_mode: host
     stdin_open: true
     tty: true
@@ -32,19 +31,20 @@ services:
       GOAL_FILE: /config/goal.md
       LICH_CONFIG: /config/lich.toml
     volumes:
-      # Lets the supervisor start OpenHands agent-server sandbox containers
-      # (siblings on the host; visible in `docker ps` while running).
+      # Lets Lich start the agent's sandbox containers (siblings on the host,
+      # named lich-sandbox-*, visible in `docker ps` while running).
       - /var/run/docker.sock:/var/run/docker.sock
       - ./projects:/projects
       # This folder, read-only: goal.md and lich.toml.
       - .:/config:ro
 
-  # The lite engine's sandbox image (engine = "lite", backend = "docker").
-  # Not a running service: build it once with
-  #   docker compose build sandbox
+  # The sandbox image the agent's commands run in (backend = "docker").
+  # Built along with Lich by `docker compose up --build`; it isn't a running
+  # service (it exits at once), Lich starts its own containers from it.
   sandbox:
     build:
       context: .
       dockerfile: Dockerfile.sandbox
     image: lich-sandbox:latest
-    profiles: ["build"]
+    entrypoint: ["true"]
+    restart: "no"

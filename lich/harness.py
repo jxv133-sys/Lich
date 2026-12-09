@@ -1,15 +1,14 @@
-"""Lich's own agent loop (engine = "lite"): a small replacement for the
-OpenHands agent, built for local models with small context windows.
+"""Lich's agent loop, built for local models with small context windows.
 
     model reply --tool calls--> run each tool --results--> model reply ... until
     the agent calls finish/stuck, answers in plain text, or hits the step cap.
 
 It talks to Ollama's /api/chat directly (streaming, native tool calling) and
-emits events shaped like the OpenHands SDK's (MessageEvent, ActionEvent,
+emits events (MessageEvent, ActionEvent,
 ObservationEvent, StreamingDeltaEvent, ...), so the supervisor's collector,
 live chat, loop guard, stagnation detection and stats work unchanged.
 
-`LiteConversation` has the slice of the SDK Conversation API the runner uses:
+`LiteConversation` is what the runner drives:
 send_message, run, interrupt, pause, close, state.execution_status, and
 token_usage().
 
@@ -136,7 +135,7 @@ class _State:
 # --- the model ------------------------------------------------------------------------
 
 class LiteAgent:
-    """Model settings for the lite engine (the SDK's Agent equivalent)."""
+    """Model settings for the agent."""
 
     def __init__(self, settings, stream: Callable[[str, dict, float], Iterator[dict]] | None = None):
         self.settings = settings

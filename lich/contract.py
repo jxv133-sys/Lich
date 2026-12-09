@@ -1,7 +1,7 @@
 """The task contract: the goal, setup commands, and milestones with checks.
 
 Lives in <project>/.lich/contract.json, outside the agent's context, so
-OpenHands' history condensation can never lose it. Saved after every change so
+dropping old steps from the context can never lose it. Saved after every change so
 a run can be stopped and resumed.
 """
 

@@ -4,7 +4,7 @@
 ollama_url = "http://192.168.50.95:11434"
 model = "qwen-abl:latest"
 # Must stay well below the model's context window (qwen-abl: 49152) so the
-# model always has room to reply. OpenHands summarizes history to fit this.
+# model always has room to reply. The agent drops its oldest steps to fit this.
 max_input_tokens = 34000
 max_output_tokens = 8000
 temperature = 0.7
@@ -31,22 +31,17 @@ loop_guard = true
 # presence_penalty = 1.5   # 0 = off; higher = less repetition (can hurt code a little)
 
 [agent]
-# Which agent does the work:
-#   "openhands": the OpenHands agent in its agent-server container (~6 GB image).
-#   "lite": Lich's own small agent (8 tools, built for small context windows).
-engine = "openhands"
-# Where the lite engine's commands run:
-#   "docker": a container from sandbox_image (build it: docker compose build sandbox)
+# Where the agent's commands run:
+#   "docker": a container from sandbox_image (built by docker compose up --build)
 #   "wsl":    a WSL distro on Windows (set it up with scripts/wsl-sandbox-setup.sh)
 #   "local":  this machine, no isolation (development only)
-backend = "docker"
+# Default: "wsl" on Windows, "docker" everywhere else.
+# backend = "docker"
 sandbox_image = "lich-sandbox:latest"
 wsl_distro = "lich-sandbox"
 wsl_user = "agent"
 wsl_projects_mount = "/lich/projects"
 # wsl_base = 'C:\lich\lich-sandbox.tar'   # set it to start every run from a clean copy
-# The OpenHands engine's sandbox image:
-server_image = "ghcr.io/openhands/agent-server:latest-python"
 iterations_per_turn = 40   # tool calls before the supervisor checks in
 setup_timeout = 1800
 check_timeout = 900

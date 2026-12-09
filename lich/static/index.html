@@ -764,7 +764,7 @@
 <template id="tpl-welcome">
   <div class="scroll"><div class="welcome">
     <h2 class="display">Let the agent work. Step in only when it's stuck.</h2>
-    <p class="lede">OpenHands writes the code on your local model. The supervisor keeps it honest: "done" is decided by real commands, never by the model's word.</p>
+    <p class="lede">Lich's agent writes the code on your local model, and Lich keeps it honest: "done" is decided by real commands, never by the model's word.</p>
     <ol class="steps">
       <li><b>Describe what to build.</b><span>Your model splits it into small milestones, each with a command that proves it works.</span></li>
       <li><b>Review the plan and press Run.</b><span>Watch it work live. Close the tab if you like; the run keeps going.</span></li>
@@ -2455,7 +2455,7 @@ function renderRunline() {
   if (c && c.tokens) {
     const pct = Math.min(100, 100 * c.tokens / c.max);
     nodes.push(el("span", { class: "ctx" + (pct > 85 ? " hot" : ""),
-      title: `The agent's latest prompt was ${c.tokens.toLocaleString()} tokens; OpenHands summarizes older history to stay under ${c.max.toLocaleString()} (max_input_tokens).` },
+      title: `The agent's latest prompt was ${c.tokens.toLocaleString()} tokens; the agent drops its oldest steps to stay under ${c.max.toLocaleString()} (max_input_tokens).` },
       "context ", el("b", { text: `${fmtN(c.tokens)} of ${fmtN(c.max)}` }), el("span", { class: "gauge" }, el("i", { style: `width:${pct}%` }))));
   }
   box.replaceChildren(...nodes);

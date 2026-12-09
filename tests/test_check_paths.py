@@ -103,7 +103,6 @@ def test_a_real_regression_is_still_a_regression(world):
 def test_declared_setup_makes_the_fresh_sandbox_equivalent(world):
     proj, sysroot = world
     sup, sb = make(proj, sysroot, heredoc_check(sysroot))
-    (proj / ".openhands").mkdir()
     (proj / AGENT_SETUP).write_text(f"ln -sfn {proj} {sysroot}/app\n")
     sb.prepare([])
     pass_milestone(sup, sb)
@@ -178,7 +177,7 @@ DONE_D = Decision(Action.DONE, "check passes")
 
 def test_completion_reminder_combines_notes_and_environment():
     r = completion_reminder(DONE_D, notes=True, drift=["added /app (symlink -> /workspace/project)"])
-    assert r.action == Action.NUDGE and "AGENTS.md" in r.message and ".openhands/setup.sh" in r.message
+    assert r.action == Action.NUDGE and "AGENTS.md" in r.message and ".lich-setup.sh" in r.message
     assert "1." in r.message and "2." in r.message
     assert completion_reminder(DONE_D, notes=False, drift=[]) is None
     assert completion_reminder(Decision(Action.NUDGE, "x"), notes=True, drift=["x"]) is None

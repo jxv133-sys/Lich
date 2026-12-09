@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import sys
+
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from .watchdog import Limits
+
+
+# Settings that no longer exist. Old config files may still have them.
+REMOVED = {"engine", "server_image"}
 
 
 @dataclass
@@ -15,7 +21,7 @@ class Settings:
     ollama_url: str = "http://192.168.50.95:11434"
     model: str = "qwen-abl:latest"
     # Keep input well under the model's num_ctx (48K for qwen-abl) so there is
-    # always room to answer. OpenHands' condenser summarizes history to stay under this.
+    # always room to answer. The agent drops its oldest steps to stay under this.
     max_input_tokens: int = 34000
     max_output_tokens: int = 8000
     temperature: float = 0.7
@@ -36,21 +42,16 @@ class Settings:
     top_p: float | None = None
     top_k: int | None = None
     presence_penalty: float = 0.0
-    # Which agent does the work: "openhands" (the OpenHands SDK in its
-    # agent-server container) or "lite" (Lich's own small agent loop, see
-    # harness.py), and, for lite, where its commands run: "docker" (a plain
-    # container from sandbox_image), "wsl" (a WSL distro on Windows) or
-    # "local" (no isolation; development only).
-    engine: str = "openhands"
-    backend: str = "docker"
+    # Where the agent's commands run: "docker" (a plain container from
+    # sandbox_image), "wsl" (a WSL distro on Windows) or "local" (no
+    # isolation; development only).
+    backend: str = "wsl" if sys.platform == "win32" else "docker"
     sandbox_image: str = "lich-sandbox:latest"
     wsl_distro: str = "lich-sandbox"
     wsl_user: str = "agent"
     wsl_projects_mount: str = "/lich/projects"  # where the sandbox's /etc/fstab mounts the projects folder
     wsl_base: str = ""         # exported clean distro (.tar); set it to start every run from a fresh copy
     wsl_install_dir: str = ""  # where that copy is unpacked (default: next to the .tar)
-    # Sandbox (engine = "openhands")
-    server_image: str = "ghcr.io/openhands/agent-server:latest-python"
     iterations_per_turn: int = 40
     setup_timeout: int = 1800
     check_timeout: int = 900
@@ -87,6 +88,8 @@ class Settings:
         flat = {**data.get("ollama", {}), **data.get("agent", {})}
         known = {f.name for f in fields(type(self))} - {"limits"}
         for key, value in flat.items():
+            if key in REMOVED:  # from the OpenHands days; harmless, so ignored
+                continue
             if key not in known:
                 raise ValueError(f"unknown setting {key!r} in {source}")
             # TOML has no null: "" means "not set" for optional settings (top_p...)
@@ -96,7 +99,5 @@ class Settings:
             if key not in limit_names:
                 raise ValueError(f"unknown limit {key!r} in {source}")
             setattr(self.limits, key, value)
-        if self.engine not in ("openhands", "lite"):
-            raise ValueError(f"engine must be \"openhands\" or \"lite\", not {self.engine!r} (in {source})")
         if self.backend not in ("docker", "wsl", "local"):
             raise ValueError(f"backend must be \"docker\", \"wsl\" or \"local\", not {self.backend!r} (in {source})")
