@@ -156,9 +156,13 @@ def parse_gpu3d(out: str, skip_pids: set[int]) -> float | None:
     rows = [r for r in csv.reader(io.StringIO(out)) if len(r) > 1]
     if len(rows) < 2 or not rows[0][0].startswith("(PDH-CSV"):
         return None
-    header, last = rows[0], rows[-1]
-    if len(last) != len(header) or last is header:
+    # Only rows shaped like the header are samples: typeperf ends with
+    # "Exiting, please wait..." (whose comma makes it look like a 2-column row).
+    header = rows[0]
+    data = [r for r in rows[1:] if len(r) == len(header)]
+    if not data:
         return None
+    last = data[-1]
     total = 0.0
     for name, value in zip(header[1:], last[1:]):
         m = re.search(r"pid_(\d+)_", name)

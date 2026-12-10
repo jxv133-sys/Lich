@@ -199,6 +199,10 @@ def test_gpu_3d_engine_counts_games_but_not_the_desktop():
     assert parse_gpu3d(TYPEPERF, skip_pids={1200}) == 71.2         # dwm (1200) left out; the game (4400) counts
     assert parse_gpu3d(TYPEPERF, skip_pids=set()) == 75.8
     assert parse_gpu3d("Error: no such counter", set()) is None
+    # what typeperf really prints last: a comma that isn't a data row
+    assert parse_gpu3d(TYPEPERF + "Exiting, please wait...\n", skip_pids={1200}) == 71.2
+    head = TYPEPERF.strip().splitlines()[0]
+    assert parse_gpu3d(head + "\nExiting, please wait...\n", set()) is None
 
 
 def test_a_busy_gpu_pauses_even_when_vram_looks_fine():
