@@ -1,79 +1,104 @@
 """Keep a Windows PC from sleeping while Lich needs it, without keeping the screen on.
 
-Windows counts down to sleep from the last input. SetThreadExecutionState with
-ES_SYSTEM_REQUIRED (and not ES_DISPLAY_REQUIRED) resets that countdown for the
-system only: the display still turns off on schedule, the PC stays up. A pulse
-every half minute is enough; once pulses stop, the normal power plan applies again.
+SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) asks Windows not to
+sleep for as long as the request stands; the display still turns off on the
+power plan's schedule. One-off ES_SYSTEM_REQUIRED pulses don't work for this:
+they only hold sleep off while they keep coming, and once they stop Windows
+sleeps on its original idle schedule (seen: asleep 12 s after the last pulse).
+
+The request belongs to the thread that made it, so one long-lived thread owns it
+(Hold), and is released by that thread or when the process ends.
 Does nothing on other systems.
 """
 from __future__ import annotations
 
 import os
+import threading
 import time
 
 ES_SYSTEM_REQUIRED = 0x00000001
-PULSE_EVERY = 30.0     # seconds between pulses
-LINGER = 10 * 60.0     # stay awake this long after Lich last used the PC
+ES_CONTINUOUS = 0x80000000
+LINGER = 30 * 60.0  # stay up this long after the last need: the homelab's next step or a retry
 
 
-def pulse() -> bool:
-    """Reset the system sleep countdown once (not the display's). True if it worked."""
+def _set_state(on: bool) -> bool:
     if os.name != "nt":
         return False
     try:
         import ctypes
-        return bool(ctypes.windll.kernel32.SetThreadExecutionState(ES_SYSTEM_REQUIRED))
+        flags = ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0)
+        return bool(ctypes.windll.kernel32.SetThreadExecutionState(flags))
     except Exception:
         return False
 
 
-class Keeper:
-    """Decides when to pulse: while Ollama has a model loaded, or Lich used the PC lately."""
+class Hold:
+    """A standing 'don't sleep' request, switched on and off from any thread."""
 
-    def __init__(self, linger: float = LINGER, clock=time.monotonic, do_pulse=pulse):
+    def __init__(self, set_state=_set_state):
+        self._set_state = set_state
+        self._want = False
+        self._changed = threading.Event()
+        self.on = False
+        threading.Thread(target=self._own, name="keep-awake", daemon=True).start()
+
+    def set(self, on: bool) -> None:
+        if on != self._want:
+            self._want = on
+            self._changed.set()
+
+    def _own(self) -> None:  # the one thread that holds the request
+        while True:
+            self._changed.wait()
+            self._changed.clear()
+            want = self._want
+            if want != self.on:
+                self._set_state(want)
+                self.on = want
+
+
+class Keeper:
+    """Holds the PC awake while Ollama has a model loaded or Lich uses the PC,
+    and for LINGER after the last of either."""
+
+    def __init__(self, linger: float = LINGER, clock=time.monotonic, hold=None):
         self.linger = linger
         self.clock = clock
-        self.do_pulse = do_pulse
-        self.last_used = float("-inf")
-        self.last_pulse = float("-inf")
+        self.hold = hold if hold is not None else Hold()
+        self.last_needed = float("-inf")
         self.why = ""
 
     def touch(self) -> None:
         """Lich asked something of this PC (usage check or a test run)."""
-        self.last_used = self.clock()
+        self.last_needed = self.clock()
 
     def tick(self, sample: dict | None = None) -> bool:
-        """Call often; pulses at most every PULSE_EVERY seconds while needed. True if awake is held."""
+        """Call often (every few seconds). True while the PC is held awake."""
         now = self.clock()
         models = (sample or {}).get("models") or {}
         if models:
+            self.last_needed = now
             self.why = "Ollama has " + ", ".join(sorted(models)) + " loaded"
-        elif now - self.last_used < self.linger:
-            self.why = "Lich used this PC in the last %d min" % round(self.linger / 60)
+        elif now - self.last_needed < self.linger:
+            left = (self.linger - (now - self.last_needed)) / 60
+            self.why = f"Lich or Ollama needed this PC lately; may sleep in {max(1, round(left))} min"
         else:
             self.why = ""
-            return False
-        if now - self.last_pulse >= PULSE_EVERY:
-            self.last_pulse = now
-            self.do_pulse()
-        return True
+        awake = bool(self.why)
+        self.hold.set(awake)
+        return awake
 
 
 class held:
-    """While inside, pulse in the background (for Lich itself running on Windows)."""
+    """While inside, hold the PC awake (for Lich itself running on Windows)."""
 
     def __enter__(self):
-        import threading
-
-        self._done = threading.Event()
-        if os.name == "nt":
-            def loop():
-                pulse()
-                while not self._done.wait(PULSE_EVERY):
-                    pulse()
-            threading.Thread(target=loop, name="keep-awake", daemon=True).start()
+        self._hold = Hold() if os.name == "nt" else None
+        if self._hold:
+            self._hold.set(True)
         return self
 
     def __exit__(self, *exc):
-        self._done.set()
+        if self._hold:
+            self._hold.set(False)
         return False

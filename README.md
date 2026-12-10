@@ -105,7 +105,8 @@ This needs `lich pc` running on the PC (see the quick start) when Lich runs on
 another machine; without it, pausing is off and the run log says so.
 
 `lich pc` also keeps the PC from going to sleep while Ollama has a model loaded
-or Lich used it in the last 10 minutes. The screen still turns off on your
+or Lich is using it, and for 30 minutes after, so a retry or the next step
+doesn't find it asleep. The screen still turns off on your
 power plan's schedule; only sleep is held off. Once Lich is done, the PC sleeps
 as usual.
 
