@@ -1251,7 +1251,7 @@ function startFromIdea(a) {
 }
 function scrollIdeas(force) {
   const sc = $("#ic-scroll"); if (!sc) return;
-  const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 160;
+  const near = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
   if (force || near) sc.scrollTop = sc.scrollHeight;
 }
 // Tiny Markdown: fenced code, headings, lists, paragraphs; inline code, bold, links. Built as DOM, never innerHTML.
@@ -1434,7 +1434,7 @@ async function gaAsk(waitText) {
     const goal = partialString(text, "goal");
     status.textContent = phase === "writing" ? `${goal != null ? "Writing the goal" : "Writing"} · ${tokens.toLocaleString()} tokens · ${secs}`
       : `${PLAN_PHASES[phase] || waitText} (${secs})`;
-    if (goal) { preview.classList.remove("hidden"); preview.textContent = goal; preview.scrollTop = preview.scrollHeight; }
+    if (goal) { const stick = atBottom(preview); preview.classList.remove("hidden"); preview.textContent = goal; if (stick) preview.scrollTop = preview.scrollHeight; }
   };
   const tick = setInterval(show, 1000);
   try {
@@ -1455,6 +1455,9 @@ async function gaAsk(waitText) {
 }
 // POST a JSON body to an NDJSON endpoint; calls onEvent for each line and
 // resolves with the "result" event's result (rejects on "error").
+// True when a scrolled box is at (or within a line of) its bottom: only then
+// should growing text pull it down. Reading higher up, it stays put.
+const atBottom = (n) => !n || n.scrollHeight - n.scrollTop - n.clientHeight < 24;
 async function streamApi(path, body, onEvent) {
   const headers = { "Content-Type": "application/json" }; const token = localStorage.getItem("supervisorToken"); if (token) headers["X-Token"] = token;
   const res = await fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
@@ -1540,7 +1543,8 @@ function renderPlanLive() {
     const d = el("details", {}, el("summary", { class: "dim", text: "What the model is writing" }), raw);
     if (open) d.open = true;
     nodes.push(d);
-    if (pre && open) requestAnimationFrame(() => { raw.scrollTop = raw.scrollHeight; });
+    // Follow the end only if you were already there; otherwise keep your place.
+    if (pre && open) { const stick = atBottom(pre), top = pre.scrollTop; requestAnimationFrame(() => { raw.scrollTop = stick ? raw.scrollHeight : top; }); }
   }
   box.replaceChildren(...nodes);
 }
@@ -1885,7 +1889,7 @@ function renderLive() {
   L.think.classList.toggle("hidden", !L.thinking);
   L.think.classList.toggle("collapsed", !showThinking);
   L.think.classList.toggle("shimmer", !showThinking && !acting);
-  if (showThinking) { if (L.think.textContent !== L.thinking) { L.think.textContent = L.thinking; L.think.scrollTop = L.think.scrollHeight; } }
+  if (showThinking) { if (L.think.textContent !== L.thinking) { const stick = atBottom(L.think); L.think.textContent = L.thinking; if (stick) L.think.scrollTop = L.think.scrollHeight; } }
   else L.think.textContent = lastSentence(L.thinking);  // one moving line instead of a wall of text
   L.body.textContent = L.text;
   L.body.classList.toggle("hidden", !L.text && !!L.thinking);
@@ -2769,11 +2773,19 @@ function scrollFeed(force) {
 // scroll to the bottom, so new events never yank you away mid-read. (Our own
 // auto-scrolls always land at the bottom, so position alone tells them apart.)
 function watchScroll(pane) {
+  const stopFollowing = () => { const box = $("#f-follow"); if (box && box.checked) { box.checked = false; renderJump(); } };
+  // Any move up by you stops following at once (new text only ever moves the
+  // bottom down, so a smaller scrollTop is always you); the wheel and touch
+  // catch it before the next update could pull you back.
+  let lastTop = pane.scrollTop;
+  pane.addEventListener("wheel", (e) => { if (e.deltaY < 0) stopFollowing(); }, { passive: true });
+  pane.addEventListener("touchmove", () => { if (!atBottom(pane)) stopFollowing(); }, { passive: true });
   pane.addEventListener("scroll", () => {
     const fromBottom = pane.scrollHeight - pane.scrollTop - pane.clientHeight;
     const box = $("#f-follow"); if (!box) return;
-    if (fromBottom > 120 && box.checked) { box.checked = false; renderJump(); }
+    if (pane.scrollTop < lastTop - 2 && fromBottom > 4) stopFollowing();
     else if (fromBottom < 30 && !box.checked) { box.checked = true; renderJump(); }
+    lastTop = pane.scrollTop;
   }, { passive: true });
 }
 
