@@ -199,6 +199,26 @@ class Supervisor:
         output = (before.output.rstrip() + "\n" if before.output.strip() else "") + f"--- on Windows: {command}\n{res.output}"
         return CheckResult(res.passed, res.exit_code, output, before.seconds + res.seconds, infra=res.infra)
 
+    def _take_files(self) -> dict | None:
+        from .tools import take_baseline
+
+        try:
+            return take_baseline(self.project_dir)
+        except OSError:
+            return None
+
+    def _windows_runner(self):
+        """The agent's run_windows tool: a command on the Windows PC, or None without one."""
+        s = self.settings
+        if not (s.windows_pc and s.windows_pc_token):
+            return None
+        from .winpc import WindowsPC
+
+        def run(command: str, timeout: int):
+            self._hold()
+            return WindowsPC(s.windows_pc, s.windows_pc_token).run(self.project_dir, command, timeout)
+        return run
+
     def _brief(self, milestone: Milestone) -> str:
         """Code map, handoff and likely files for the start of a conversation (brief.py)."""
         from . import brief
@@ -520,14 +540,16 @@ class Supervisor:
                        unchecked=unchecked, regressions=len(report["regressions"]), added=report["added"],
                        error=report["error"])
 
-    def _conversation_for(self, sandbox: Sandbox, agent, collector: TurnCollector, milestone: Milestone, baseline):
-        """A fresh conversation with the agent."""
+    def _conversation_for(self, sandbox: Sandbox, agent, collector: TurnCollector, milestone: Milestone, baseline,
+                          files: dict | None = None):
+        """A fresh conversation with the agent. `files`: the project when the milestone began (diff/revert)."""
         from .harness import LiteConversation
         from .tools import Tools
 
         s = self.settings
         tools = Tools(self.project_dir, sandbox, sandbox.mount_point,
-                      check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout)
+                      check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout,
+                      baseline=files, windows=self._windows_runner())
         return LiteConversation(agent, tools, callbacks=[collector.on_event], gate=self.gate,
                                 max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point)
 
@@ -542,6 +564,7 @@ class Supervisor:
         self._milestone_n = n
         # The tests as they are now: the agent may add tests, not skip or delete these.
         baseline = testguard.scan(self.project_dir)
+        files = self._take_files()  # for the agent's diff/revert tools
         notes_at_start = self._read_notes()
         notes_reminded = env_reminded = False
         seen: set = set()  # (action, result) pairs this milestone, across conversations
@@ -558,7 +581,7 @@ class Supervisor:
             )
             collector = TurnCollector(on_activity=self._activity)
             collector.seen = seen
-            conversation = self._conversation_for(sandbox, agent, collector, milestone, baseline)
+            conversation = self._conversation_for(sandbox, agent, collector, milestone, baseline, files)
             self._conversation = conversation
             notes = self._read_notes() if self.settings.notes else None  # fresh each conversation
             message = milestone_prompt(self.contract, milestone, handoff, notes=notes, where=sandbox.mount_point,

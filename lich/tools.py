@@ -6,6 +6,10 @@
     edit_file(path, old, new)           exact text, must occur once
     search(pattern, path?)              grep over the project's files
     run_check()                         this milestone's check, as the supervisor runs it
+    diagnostics(target?)                compiler errors only, one each, with the suggested fix
+    symbols(name)                       where a function/type is defined and used
+    diff(path?) / revert(path)          changes since the milestone began; undo one file's
+    run_windows(command)                a command on the user's Windows PC (when one is set up)
     finish(summary) / stuck(tried, found, need)   end the turn
 
 Files are read and written in the project folder directly (it is the same
@@ -61,6 +65,22 @@ TOOL_SPECS = [
       "path": ("string", "Optional folder or file to search in, relative to the project folder")},
      ["pattern"]),
     ("run_check", "Run this milestone's check command exactly as the supervisor will judge it.", {}, []),
+    ("diagnostics", "Build the project and list only the compiler's errors (each once, with file:line and the "
+                    "compiler's suggested fix), then warnings. Cheaper and clearer than reading build output.",
+     {"target": ("string", "Optional: `windows` to build for x86_64-pc-windows-gnu (Rust)")}, []),
+    ("symbols", "Find where a function, type, trait, class or constant is defined (with its signature) "
+                "and where it is used.",
+     {"name": ("string", "The name, e.g. `add`, `Store` or `Store::add`")}, ["name"]),
+    ("diff", "Show what changed in the project since this milestone began (unified diff).",
+     {"path": ("string", "Optional: one file or folder")}, []),
+    ("revert", "Undo all changes to one file since this milestone began (a file that was added is deleted).",
+     {"path": ("string", "The file to put back")}, ["path"]),
+    ("run_windows", "Run a cmd.exe command on the user's real Windows PC, in a fresh copy of the project folder "
+                    "(sources plus the Windows build in target\\x86_64-pc-windows-gnu). Build first in the sandbox "
+                    "with `cargo build --target x86_64-pc-windows-gnu`. Use backslashes, no bash.",
+     {"command": ("string", "e.g. `target\\x86_64-pc-windows-gnu\\debug\\todo.exe list`"),
+      "timeout": ("integer", f"Optional seconds before it is stopped (default {RUN_TIMEOUT})")},
+     ["command"]),
     ("finish", "Call when the check passes and the milestone is done.",
      {"summary": ("string", "One line: what you did")}, ["summary"]),
     ("stuck", "Call when several different approaches failed and you have no new idea. The user will help.",
@@ -103,20 +123,36 @@ def cut_middle(text: str, limit: int) -> str:
 
 class Tools:
     def __init__(self, project_dir: Path, sandbox=None, mount_point: str = "/workspace/project",
-                 check: Callable[[], object] | None = None, max_timeout: int = 900):
+                 check: Callable[[], object] | None = None, max_timeout: int = 900,
+                 baseline: dict[str, bytes] | None = None,
+                 windows: Callable[[str, int], object] | None = None):
+        """`baseline`: the project's files when the milestone began (take_baseline), for diff/revert.
+        `windows`: runs a command on the Windows PC (command, timeout) -> CheckResult; None = no PC."""
         self.root = Path(project_dir).resolve()
         self.sandbox = sandbox
         self.mount_point = mount_point.rstrip("/")
         self.check = check
         self.max_timeout = max_timeout
+        self.baseline = baseline
+        self.windows = windows
+
+    def names(self) -> list[str]:
+        """The tools this conversation offers (run_windows only with a Windows PC, diff/revert only with a baseline)."""
+        out = []
+        for name, *_ in TOOL_SPECS:
+            if name == "run_windows" and self.windows is None:
+                continue
+            if name in ("diff", "revert") and self.baseline is None:
+                continue
+            out.append(name)
+        return out
 
     # --- dispatch -----------------------------------------------------------
 
     def call(self, name: str, args: dict) -> ToolResult:
         fn = getattr(self, f"t_{name}", None)
-        if fn is None or name in END_TOOLS:
-            return ToolResult(f"error: unknown tool {name!r}. Tools: run, read_file, write_file, edit_file, "
-                              "search, run_check, finish, stuck.", error=True)
+        if fn is None or name in END_TOOLS or name not in self.names():
+            return ToolResult(f"error: unknown tool {name!r}. Tools: {', '.join(self.names())}.", error=True)
         try:
             return fn(**{k: v for k, v in (args or {}).items() if v is not None})
         except TypeError as exc:
@@ -270,6 +306,223 @@ class Tools:
         out = (res.output or "").rstrip()
         return ToolResult(f"The check {verdict} (exit code {res.exit_code}).\n{cut_middle(out, RUN_OUTPUT)}",
                           res.exit_code)
+
+
+    # --- diagnostics ----------------------------------------------------------
+
+    def t_diagnostics(self, target: str = "") -> ToolResult:
+        if self.sandbox is None:
+            raise _ToolError("no sandbox to build in")
+        if (self.root / "Cargo.toml").exists():
+            flag = " --target x86_64-pc-windows-gnu" if "win" in str(target).lower() else ""
+            res = self.sandbox.run(f"cargo build --all-targets --message-format=json{flag} 2>/dev/null", self.max_timeout, keep=None)
+            if getattr(res, "infra", ""):
+                return ToolResult(f"error: the sandbox could not build: {res.infra}", -1, error=True)
+            return ToolResult(rust_diagnostics(res.output or "", res.exit_code), res.exit_code)
+        if any(self.root.glob("*.py")) or any(self.root.glob("*/*.py")) or (self.root / "pyproject.toml").exists():
+            res = self.sandbox.run("python3 -m compileall -q -x '/(\\.[^/]+|venv|build|dist|target|node_modules)/' . 2>&1", self.max_timeout, keep=None)
+            if getattr(res, "infra", ""):
+                return ToolResult(f"error: the sandbox could not run Python: {res.infra}", -1, error=True)
+            out = (res.output or "").strip()
+            if res.exit_code == 0 and not out:
+                return ToolResult("No syntax errors in the Python files. (Python only finds other errors when the code "
+                                  "runs: use run_check or run the tests.)", 0)
+            return ToolResult(cut_middle(out, RUN_OUTPUT), res.exit_code)
+        return ToolResult("No Cargo.toml or Python files: nothing to build. Use run for other build tools.")
+
+    # --- symbols ----------------------------------------------------------------
+
+    def t_symbols(self, name: str) -> ToolResult:
+        name = str(name or "").strip()
+        parts = [p for p in re.split(r"::|\.", name) if p]
+        if not parts or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", parts[-1]):
+            raise _ToolError("give a plain name, e.g. `add`, `Store` or `Store::add`")
+        owner, base = (parts[-2] if len(parts) > 1 else ""), parts[-1]
+        word = re.escape(base)
+        define = re.compile(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+|extern\s+\"[^\"]*\"\s+)*"
+                            rf"(?:fn|struct|enum|trait|type|const|static|mod|union|macro_rules!)\s+{word}\b"
+                            rf"|^\s*(?:async\s+)?(?:def|class)\s+{word}\b"
+                            rf"|^{word}\s*(?::[^=]*)?=(?!=)")  # Python module-level names
+        impl = re.compile(rf"^\s*impl\b.*\b{word}\b")
+        use = re.compile(rf"\b{word}\b")
+        defs, uses = [], []
+        for f in sorted(_iter_files(self.root)):
+            if f.suffix not in SOURCE_SUFFIXES:
+                continue
+            try:
+                lines = f.read_text(encoding="utf-8", errors="replace").split("\n")
+            except OSError:
+                continue
+            in_owner = ""  # the impl/class block we're in, to tell Store::add from Other::add
+            for n, line in enumerate(lines, 1):
+                head = re.match(r"^(?:impl\b.*?\b(\w+)\s*(?:<[^{]*)?\{?\s*$|class\s+(\w+))", line)
+                if head:
+                    in_owner = head.group(1) or head.group(2) or ""
+                where = f"{self._rel(f)}:{n}: {line.strip()[:200]}"
+                if define.search(line) or impl.search(line):
+                    if not owner or in_owner == owner or impl.search(line):
+                        defs.append(where)
+                elif use.search(line) and len(uses) <= SEARCH_HITS:
+                    uses.append(where)
+        if not defs and not uses:
+            return ToolResult(f"`{name}` is not defined or used in the project's .rs/.py files. "
+                              "If it comes from a library, read the library's source or docs with run.")
+        out = ["Defined:" if defs else f"No definition of `{name}` in the project (a library's, or not written yet).",
+               *defs[:20]]
+        if uses:
+            out += ["", f"Used ({len(uses) if len(uses) <= SEARCH_HITS else 'more than ' + str(SEARCH_HITS)}):", *uses[:40]]
+        return ToolResult("\n".join(out))
+
+    # --- diff / revert ------------------------------------------------------------
+
+    def _now(self) -> dict[str, bytes]:
+        return take_baseline(self.root)
+
+    def t_diff(self, path: str = "") -> ToolResult:
+        base, now = self.baseline or {}, self._now()
+        prefix = ""
+        if path:
+            target = self._path(path, must_exist=False)
+            prefix = self._rel(target)
+        keys = sorted(k for k in set(base) | set(now)
+                      if base.get(k) != now.get(k) and (not prefix or prefix == "." or k == prefix or k.startswith(prefix + "/")))
+        if not keys:
+            return ToolResult("No changes since this milestone began." if not path else f"{path}: unchanged since this milestone began.")
+        chunks, summary = [], []
+        for k in keys:
+            old, new = base.get(k), now.get(k)
+            state = "added" if old is None else "deleted" if new is None else "changed"
+            summary.append(f"{state}: {k}")
+            if (old and b"\x00" in old[:4000]) or (new and b"\x00" in new[:4000]):
+                chunks.append(f"Binary file {k} {state}")
+                continue
+            a = (old or b"").decode("utf-8", errors="replace").splitlines(keepends=True)
+            b = (new or b"").decode("utf-8", errors="replace").splitlines(keepends=True)
+            chunks.append("".join(difflib.unified_diff(a, b, f"a/{k}" if old is not None else "/dev/null",
+                                                       f"b/{k}" if new is not None else "/dev/null", n=2)))
+        text = "\n".join(summary) + "\n\n" + "\n".join(c.rstrip("\n") for c in chunks)
+        return ToolResult(cut_middle(text, RUN_OUTPUT * 2))
+
+    def t_revert(self, path: str) -> ToolResult:
+        target = self._path(path, must_exist=False, writing=True)
+        rel = self._rel(target)
+        if target.is_dir():
+            raise _ToolError(f"{rel} is a folder; revert one file at a time (diff shows which changed)")
+        base = self.baseline or {}
+        if rel in base:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(base[rel])
+            return ToolResult(f"{rel} is back as it was when this milestone began.")
+        if target.exists():
+            target.unlink()
+            return ToolResult(f"{rel} did not exist when this milestone began; deleted it.")
+        raise _ToolError(f"{rel} didn't exist then and doesn't now")
+
+    # --- the Windows PC -------------------------------------------------------------
+
+    def t_run_windows(self, command: str, timeout: int = RUN_TIMEOUT) -> ToolResult:
+        if self.windows is None:
+            raise _ToolError("no Windows PC is set up")
+        command = str(command or "").strip()
+        if not command:
+            raise _ToolError("empty command")
+        try:
+            timeout = max(1, min(int(timeout), self.max_timeout))
+        except (TypeError, ValueError):
+            timeout = RUN_TIMEOUT
+        res = self.windows(command, timeout)
+        if getattr(res, "infra", ""):
+            return ToolResult(f"error: the Windows PC could not run it: {res.infra}", -1, error=True)
+        out = (res.output or "").rstrip()
+        head = f"exit code {res.exit_code} on Windows ({res.seconds:.1f}s)"
+        return ToolResult(f"{head}\n{cut_middle(out, RUN_OUTPUT)}" if out else f"{head}, no output", res.exit_code)
+
+
+SOURCE_SUFFIXES = {".rs", ".py"}
+BASELINE_FILE_LIMIT = 2_000_000    # bigger files aren't kept (or diffed)
+BASELINE_TOTAL_LIMIT = 100_000_000
+
+
+def take_baseline(root: Path) -> dict[str, bytes]:
+    """The project's files as they are now (for diff/revert): path -> bytes."""
+    root = Path(root).resolve()
+    out, total = {}, 0
+    for f in _iter_files(root):
+        rel = f.relative_to(root)
+        if rel.parts and rel.parts[0] in (STATE_DIR, OLD_STATE_DIR):
+            continue
+        try:
+            if f.stat().st_size > BASELINE_FILE_LIMIT:
+                continue
+            data = f.read_bytes()
+        except OSError:
+            continue
+        total += len(data)
+        if total > BASELINE_TOTAL_LIMIT:
+            break
+        out[rel.as_posix()] = data
+    return out
+
+
+def rust_diagnostics(output: str, exit_code: int | None) -> str:
+    """cargo's JSON messages -> each error once (file:line, message, the compiler's help and fix), then warnings."""
+    import json
+
+    errors, warnings, seen = [], [], set()
+    finished = None
+    for line in output.splitlines():
+        if not line.startswith("{"):
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        if msg.get("reason") == "build-finished":
+            finished = msg.get("success")
+            continue
+        if msg.get("reason") != "compiler-message":
+            continue
+        m = msg.get("message") or {}
+        level = m.get("level", "")
+        if level not in ("error", "warning") or m.get("message", "").startswith(("aborting due to", "could not compile")):
+            continue
+        if level == "warning" and re.match(r"\d+ warnings? emitted|.*generated \d+ warnings?", m.get("message", "")):
+            continue
+        span = next((sp for sp in m.get("spans") or [] if sp.get("is_primary")), (m.get("spans") or [None])[0])
+        where = f"{span['file_name']}:{span['line_start']}:{span['column_start']}" if span else "(no location)"
+        code = (m.get("code") or {}).get("code") or ""
+        key = (level, code, where, m.get("message"))
+        if key in seen:
+            continue
+        seen.add(key)
+        text = f"{where}: {level}{f'[{code}]' if code else ''}: {m.get('message', '')}"
+        if span and span.get("label"):
+            text += f"\n    {span['label']}"
+        for child in m.get("children") or []:
+            fix = next((sp.get("suggested_replacement") for sp in child.get("spans") or []
+                        if sp.get("suggested_replacement") is not None), None)
+            note = child.get("message", "")
+            if fix is not None:
+                sp = next(sp for sp in child["spans"] if sp.get("suggested_replacement") is not None)
+                note += f" -> at {sp['file_name']}:{sp['line_start']}: `{fix.strip()[:200]}`"
+            if note and child.get("level") in ("help", "note"):
+                text += f"\n    {child['level']}: {note[:400]}"
+        (errors if level == "error" else warnings).append(text)
+    if not errors and not warnings:
+        if finished is False or (finished is None and exit_code):
+            return ("The build failed without compiler messages (a dependency, Cargo.toml or the linker?). "
+                    "Run `cargo build 2>&1` to see why.")
+        return "Builds cleanly: no errors, no warnings."
+    out = [f"{len(errors)} error{'s' if len(errors) != 1 else ''}, {len(warnings)} warning{'s' if len(warnings) != 1 else ''}."]
+    if errors:
+        out += ["", "Errors (fix the first one first; later ones are often caused by it):", *errors[:15]]
+        if len(errors) > 15:
+            out.append(f"... and {len(errors) - 15} more errors")
+    if warnings:
+        out += ["", "Warnings:", *warnings[:8 if errors else 20]]
+        if len(warnings) > (8 if errors else 20):
+            out.append(f"... and {len(warnings) - (8 if errors else 20)} more warnings")
+    return cut_middle("\n".join(out), RUN_OUTPUT * 2)
 
 
 class _ToolError(Exception):

@@ -65,8 +65,8 @@ def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = ""
             "project folder that has your sources and the built Windows binaries "
             "(target\\x86_64-pc-windows-gnu\\<debug|release>\\*.exe), nothing else from target. "
             + (f"The part before it (`{here}`) runs here first and must build them. " if here else "")
-            + "Build for Windows with `cargo build --target x86_64-pc-windows-gnu`. You can't run the Windows part "
-            "yourself except through run_check, so keep its output clear and check the Linux build first."
+            + "Build for Windows with `cargo build --target x86_64-pc-windows-gnu`. Check the Linux build first; "
+            "to see what the program does on Windows, run it there yourself with run_windows."
         )
     parts.append(
         "Rules:\n"

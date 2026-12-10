@@ -140,6 +140,10 @@ stays in the sandbox.
 | `run` | a shell command in the sandbox (output capped) |
 | `read_file`, `write_file`, `edit_file` | files in the project |
 | `search` | grep the project |
+| `diagnostics` | build, then just the compiler errors, each once, with the suggested fix |
+| `symbols` | where a function or type is defined (signature) and used |
+| `diff`, `revert` | what changed since the milestone began; put one file back |
+| `run_windows` | a command on your Windows PC (only when one is set up) |
 | `run_check` | the milestone's check, exactly as Lich runs it |
 | `finish`, `stuck` | done / ask the user |
 

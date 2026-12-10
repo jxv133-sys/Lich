@@ -94,6 +94,16 @@ def summarize_call(tool: str, args: dict) -> str:
         return f"search {args.get('pattern', '')}" + (f" in {args['path']}" if args.get("path") else "")
     if tool == "run_check":
         return "run the milestone check"
+    if tool == "run_windows":
+        return f"Windows> {args.get('command', '')}"
+    if tool == "diagnostics":
+        return "list build errors" + (f" ({args['target']})" if args.get("target") else "")
+    if tool == "symbols":
+        return f"find {args.get('name', '')}"
+    if tool == "diff":
+        return "diff since milestone start" + (f": {args['path']}" if args.get("path") else "")
+    if tool == "revert":
+        return f"revert {args.get('path', '')}"
     if "path" in args:
         return f"{args.get('command', 'edit')} {args['path']}"
     if tool == "finish":

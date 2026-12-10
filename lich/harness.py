@@ -39,11 +39,22 @@ You work with tools, one small step at a time:
 - run: a shell command in a fresh shell in the project folder (the same way the check runs). Nothing you
   `cd` into or `export` carries over to the next command: put it in the same command.
 - read_file / write_file / edit_file / search: work with files. Read a file before you edit it.
+- diagnostics: build and list just the compiler errors, each once, with the suggested fix. Use it
+  instead of reading raw build output.
+- symbols: where a function or type is defined (with its signature) and where it is used.
+- diff: what you changed since this milestone began. revert: put one file back as it was. When a line of
+  fixes made things worse, revert and try a different approach instead of patching on top.
 - run_check: the check that decides whether this milestone is done.
 - finish: when the check passes. stuck: when several different approaches failed and you have no new idea.
 
 Read error output to the end and fix the first real error. Do not repeat a command whose result you
 already have unless you changed something. Keep replies short; let the tools do the work."""
+
+WINDOWS_NOTE = """
+
+A real Windows PC is available: run_windows runs a cmd.exe command there, in a fresh copy of the project
+(sources plus target\\x86_64-pc-windows-gnu). Build first here with `cargo build --target x86_64-pc-windows-gnu`.
+When something only fails on Windows, run the program there yourself to see what it does instead of guessing."""
 
 KEEP_FULL_RESULTS = 6       # the newest tool results stay whole
 STUB_CHARS = 160            # what an old result shrinks to
@@ -165,6 +176,8 @@ class LiteConversation:
         self.state = _State()
         self.messages: list[dict] = []      # Ollama-format history, without the system prompt
         self.system = SYSTEM_PROMPT.format(mount=mount_point)
+        if "run_windows" in tools.names():
+            self.system += WINDOWS_NOTE
         self._stop = threading.Event()
         self._ids = itertools.count(1)
         self.usage = {"prompt": 0, "completion": 0, "context": 0}
@@ -286,7 +299,7 @@ class LiteConversation:
         payload = {
             "model": s.model, "stream": True, "options": self.agent.options(),
             "messages": [{"role": "system", "content": self.system}] + self._request_messages(),
-            "tools": tool_schemas(),
+            "tools": tool_schemas(self.tools.names()),
         }
         text, thinking, calls = "", "", []
         self._cut_for_pause = False
