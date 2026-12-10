@@ -91,6 +91,7 @@ class DockerBackend:
 
     def __enter__(self):
         res = _run([self.docker, "run", "-d", "--rm", "--name", self.container, "--init",
+                    "-e", "PIP_BREAK_SYSTEM_PACKAGES=1",  # a throwaway container: let `pip install` just work
                     "-v", f"{self.host_project}:{self.mount_point}", "-w", self.mount_point,
                     self.image, "sleep", "infinity"], 600)
         if res.exit_code != 0:

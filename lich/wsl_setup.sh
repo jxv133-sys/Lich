@@ -26,6 +26,8 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
   build-essential pkg-config libssl-dev git ca-certificates curl \
   python3 python3-pip python3-venv python3-dev gcc-mingw-w64-x86-64
 apt-get purge -y sudo 2>/dev/null || true
+printf '[global]\nbreak-system-packages = true\n' > /etc/pip.conf  # a throwaway sandbox: let pip install
+python3 -m pip install --no-cache-dir pytest
 
 echo "== user $AGENT"
 id -u "$AGENT" >/dev/null 2>&1 || useradd -m -s /bin/bash "$AGENT"

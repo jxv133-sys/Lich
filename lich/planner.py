@@ -93,8 +93,8 @@ Break the goal below into 3 to 8 small, sequential milestones. Each milestone mu
   only when the milestone is truly done.
 {check_rules}{logging_rules}Put setting up logging in the first milestone, and make the last milestone write README.md.
 The sandbox already has Rust (cargo, clippy, rustfmt, the x86_64-pc-windows-gnu target and
-its mingw linker) and Python 3 with pip and venv, all on PATH. Don't install or source them
-(no rustup, no `source $HOME/.cargo/env`).
+its mingw linker) and Python 3 with pip, venv and pytest, all on PATH. Don't install or source
+them (no rustup, no `source $HOME/.cargo/env`, no pip upgrade). `pip install` works directly.
 Also list "setup": shell commands for anything else the project needs outside its folder
 (e.g. a system package), written so they are safe to run again. Usually an empty list.
 Instructions should say WHAT to build, concretely, in 1-4 sentences. No code.
@@ -335,6 +335,12 @@ each proven done by an automated command (usually tests), so the goal must be co
 testable: vague goals produce vague programs.
 
 The user mostly builds Rust and Python projects. Suggest one of those unless they say otherwise.
+
+How the work is done (settled; never ask about it): the agent works in a Linux sandbox that
+already has Rust (with the x86_64-pc-windows-gnu target, so it builds Windows .exe files) and
+Python 3 with pytest. Tests run there. Where a check must run on real Windows, Lich sends the
+built .exe to the user's Windows PC and runs it there. So a Windows program is fine: say
+"Windows x86_64, built with --target x86_64-pc-windows-gnu" in the goal and move on.
 
 Each time, return:
 - "goal": the best goal you can write from everything known so far, in Markdown: a one-line
