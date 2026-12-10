@@ -267,6 +267,8 @@ def describe(s: dict, model_mb: float = 0.0) -> str:
     parts.append("last input " + (f"{idle:.0f} s ago" if idle is not None else "unknown"))
     if model_mb:
         parts.append(f"model needs {model_mb / 1024:.1f} GB")
+    if s.get("awake"):
+        parts.append("PC kept awake (screen may sleep)")
     return " · ".join(parts)
 
 

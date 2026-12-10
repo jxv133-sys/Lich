@@ -17,6 +17,7 @@ from .contract import Contract
 # resumed later (or waited on you); don't count it as working time.
 MAX_TURN_GAP = 2 * 3600
 TIMELINE_LIMIT = 400
+RUNS_LIMIT = 30  # newest first
 
 
 def _ts(rec: dict) -> float | None:
@@ -62,11 +63,37 @@ def compute(contract: Contract, records: list[dict]) -> dict:
     prev_ts: float | None = None
     max_context = 0
     last_context = 0
+    runs: list[dict] = []
+    has_run_marks = any(r.get("kind") == "run_start" for r in records)
+    run: dict | None = None
+    last_ts: float | None = None
     current = None  # milestone row of the latest milestone_start (escalations carry only a title)
 
     for rec in records:
         kind = rec.get("kind")
         ts = _ts(rec)
+        # Runs: bracketed by run_start/run_end; older logs are split at long gaps.
+        if kind == "run_start" or run is None or (
+                not has_run_marks and ts is not None and last_ts is not None and ts - last_ts > MAX_TURN_GAP):
+            run = _run_row(len(runs) + 1, rec)
+            runs.append(run)
+        if ts is not None:
+            last_ts = ts
+            run["end_ts"] = rec.get("ts")
+        if kind == "run_end":
+            run["outcome"] = rec.get("outcome") or ""
+            run = None
+            continue
+        if kind == "resume":
+            run["paused_seconds"] += float(rec.get("seconds") or 0)
+        elif kind == "pause":
+            run["pauses"] += 1
+        elif kind == "infra_error":
+            run["outcome"] = "sandbox problem"
+        elif kind == "auto_resolve":
+            run["auto_resolved"] += 1
+        if kind == "run_start":
+            continue
         if kind in ("milestone_start", "guidance"):
             prev_ts = ts  # the clock for the next turn starts here
             if kind == "milestone_start":
@@ -80,6 +107,7 @@ def compute(contract: Contract, records: list[dict]) -> dict:
             continue
         if kind == "escalate":
             totals["escalations"] += 1
+            run["escalations"] += 1
             target = by_title.get(rec.get("title")) or current
             if target:
                 target["escalations"] += 1
@@ -125,6 +153,13 @@ def compute(contract: Contract, records: list[dict]) -> dict:
             tools[tool] += int(count or 0)
         for f in changed:
             files[f] += 1
+
+        run["turns"] += 1
+        run["seconds"] += seconds or 0
+        run["tokens"] += tokens
+        run["checks_passed"] += passed
+        if decision == "done" and rec.get("milestone") not in run["done"]:
+            run["done"].append(rec.get("milestone"))
 
         if m:
             m["turns"] += 1
@@ -176,4 +211,21 @@ def compute(contract: Contract, records: list[dict]) -> dict:
         "files": files.most_common(12),
         "turns": turns[-TIMELINE_LIMIT:],
         "turns_omitted": max(0, len(turns) - TIMELINE_LIMIT),
+        "runs": [_finish_run(r) for r in runs if r["turns"] or r["outcome"]][-RUNS_LIMIT:][::-1],
     }
+
+
+def _run_row(n: int, rec: dict) -> dict:
+    return {"n": n, "start_ts": rec.get("ts"), "end_ts": rec.get("ts"), "model": rec.get("model") or "",
+            "outcome": "", "turns": 0, "seconds": 0.0, "paused_seconds": 0.0, "pauses": 0, "tokens": 0,
+            "checks_passed": 0, "escalations": 0, "auto_resolved": 0, "done": []}
+
+
+def _finish_run(r: dict) -> dict:
+    start, end = _ts({"ts": r["start_ts"]}), _ts({"ts": r["end_ts"]})
+    r = dict(r)
+    r["wall_seconds"] = round(end - start, 1) if start is not None and end is not None else None
+    r["seconds"] = round(r["seconds"], 1)
+    r["paused_seconds"] = round(r["paused_seconds"], 1)
+    r["done"] = [n for n in r["done"] if n is not None]
+    return r

@@ -197,6 +197,8 @@
   .feedwrap { position: relative; }
   .kbd { font-family: var(--mono); font-size: 11px; border: 1px solid var(--border); border-radius: 3px; padding: 0 4px; color: var(--dim); }
   #menubtn { display: none; padding: 2px 9px; }
+  .tab.phone { display: none; }
+  @media (max-width: 1000px) { .tab.phone { display: inline-block; } }
 
   /* stats (single series = --series-1; status colors always come with a glyph) */
   /* one chart color: a steel blue near the agent's voice (it counts the agent's actions); validated on --panel */
@@ -659,11 +661,23 @@
     /* the sidebar becomes a slide-over opened with the menu button */
     aside { display: none; position: fixed; top: 48px; left: 0; bottom: 0; width: 280px; z-index: 20; box-shadow: 4px 0 24px #000a; }
     body.menu-open aside { display: block; }
-    /* stack the plan above the tabs; the whole page column scrolls */
-    .project { display: block; overflow-y: auto; }
-    .project > .scroll:first-child { border-right: none; border-bottom: 1px solid var(--border); overflow: visible; min-height: auto; }
-    .feedwrap { height: 85vh; min-height: 0; }
-    .feedhead { padding: 8px 12px; flex-wrap: wrap; }
+    /* Phone: the run's status (name, Run/Stop, progress, pauses, questions) stays on top;
+       the plan is a tab like the others. The tabs stick to the top as you scroll, and
+       each pane fills the screen below them. */
+    .project { display: flex; flex-direction: column; overflow-y: auto; position: relative; }
+    .project > .scroll:first-child, .feedwrap { display: contents; }
+    .project > .scroll:first-child > * { margin-left: 12px; margin-right: 12px; }
+    .project > .scroll:first-child > .toolbar { margin-top: 12px; flex-wrap: wrap; row-gap: 8px; }
+    .planbody { order: 2; padding-bottom: 40px; }
+    .project:not(.tab-plan) .planbody { display: none; }
+    .project.tab-plan .pane, .project.tab-plan #jump { display: none !important; }
+    .feedhead { order: 1; position: sticky; top: 0; z-index: 6; background: var(--bg) !important; padding: 0 8px; margin-top: 10px;
+                height: auto; min-height: 46px; border-top: 1px solid var(--line-soft); }
+    .feedhead .tabs { overflow-x: auto; scrollbar-width: none; }
+    .feedhead .tab { padding-left: 10px; padding-right: 10px; }
+    .feedhead label { font-size: 12px; }
+    .pane { order: 2; flex: none; height: calc(100dvh - 54px - 47px); }
+    .jump { position: fixed; }
     #stats, #chat, #feed { padding-left: 12px; padding-right: 12px; }
     .files { grid-template-columns: 1fr; grid-template-rows: 30% minmax(0, 1fr); }
     .filelist { border-right: none; border-bottom: 1px solid var(--border); }
@@ -888,6 +902,7 @@
           <button class="small" id="esc-autonow" title="Let the supervisor diagnose it now">Resolve now</button>
         </div>
       </div>
+      <div class="planbody">
       <div class="card">
         <label>Goal</label>
         <textarea id="p-goal" rows="4"></textarea>
@@ -921,10 +936,12 @@
           <span class="dim grow" id="br-status" style="font-size:12.5px">The fix milestone's check is a new test that reproduces the problem.</span>
         </div>
       </details>
+      </div>
     </div>
     <div class="feedwrap">
       <div class="feedhead">
         <div class="tabs">
+          <button class="tab phone" data-tab="plan">Plan</button>
           <button class="tab" data-tab="chat">Chat<span class="count hidden" id="n-chat"></span></button>
           <button class="tab" data-tab="activity">Activity</button>
           <button class="tab" data-tab="files">Files<span class="count hidden" id="n-files"></span></button>
@@ -1561,7 +1578,8 @@ async function openProject(name, skipConfirm = false) {
   renderLiveStatus();
   if (!S.project.chat.length) $("#chat").append(el("div", { class: "dim", style: "margin-top:20px", text: "The agent's conversation shows up here once a run starts." }));
   S.files = null; S.openFile = null; S.stats = null;
-  switchTab(localStorage.getItem("tab") || "chat");
+  // On a phone, a project that hasn't run yet opens on its plan.
+  switchTab(phone() && !S.project.chat.length ? "plan" : localStorage.getItem("tab") || "chat");
   scrollFeed(true);
 }
 
@@ -1574,13 +1592,16 @@ function moveInk() {
   if (!ink.classList.contains("ready")) requestAnimationFrame(() => ink.classList.add("ready"));
 }
 window.addEventListener("resize", () => moveInk());
+const phone = () => matchMedia("(max-width: 1000px)").matches;
 function switchTab(name) {
+  if (name === "plan" && !phone()) name = "chat";  // the plan has its own column on wide screens
   S.tab = name; localStorage.setItem("tab", name);
+  $(".project")?.classList.toggle("tab-plan", name === "plan");
   document.querySelectorAll(".tab").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   moveInk();
   for (const t of ["chat", "activity", "files", "stats"]) $(`#pane-${t}`).classList.toggle("hidden", t !== name);
   $("#opt-thinking").classList.toggle("hidden", name !== "chat");
-  $("#opt-follow").classList.toggle("hidden", name === "files" || name === "stats");
+  $("#opt-follow").classList.toggle("hidden", name === "files" || name === "stats" || name === "plan");
   if (name === "stats") loadStats();
   $("#opt-changed").classList.toggle("hidden", name !== "files");
   if (name === "chat") { S.unreadChat = 0; badge("#n-chat", 0); }
@@ -1589,7 +1610,7 @@ function switchTab(name) {
 }
 function renderJump() {
   const b = $("#jump"); if (!b) return;
-  b.classList.toggle("hidden", S.tab === "files" || S.tab === "stats" || $("#f-follow").checked);
+  b.classList.toggle("hidden", S.tab === "files" || S.tab === "stats" || S.tab === "plan" || $("#f-follow").checked);
 }
 function badge(sel, n) { const b = $(sel); if (!b) return; b.textContent = n > 99 ? "99+" : String(n); b.classList.toggle("hidden", !n); }
 
@@ -2031,6 +2052,8 @@ function renderStats() {
     tile("Milestones", `${t.milestones_done}/${t.milestones_total}`, [t.milestones_skipped ? `${t.milestones_skipped} skipped` : "", live ? "running now" : ""].filter(Boolean).join(" · ") || "done",
       el("div", { class: "meter" }, el("div", { style: `width:${100 * t.milestones_done / Math.max(1, t.milestones_total)}%` }))),
     tile("Working time", fmtT(t.seconds), t.agent_seconds ? `agent ${fmtT(t.agent_seconds)} · checks ${fmtT(t.check_seconds)}` : "from log timestamps"),
+    (st.runs || []).length ? (() => { const p = st.runs.reduce((a, r) => a + r.paused_seconds, 0);
+      return tile("Runs", String(st.runs.length), p ? `paused ${fmtT(p)} for you` : "no pauses"); })() : null,
     tile("Turns", String(t.turns), t.actions_per_turn != null ? `${t.actions_per_turn} actions per turn` : ""),
     tile("Agent actions", fmtN(t.actions), "tool calls"),
     tile("Check pass rate", `${pct}%`, `${t.checks_passed} passed · ${t.checks_failed} failed`),
@@ -2072,6 +2095,29 @@ function renderStats() {
         el("td", { text: m.tokens ? fmtN(m.tokens) : "—" }));
     })));
 
+  // per-run table, newest first
+  const OUTCOME = { finished: ["✓", "st-ok", "finished"], stopped: ["■", "dim", "stopped"], interrupted: ["■", "dim", "interrupted"],
+    "not finished": ["!", "st-warn", "not finished"], "sandbox problem": ["✗", "st-bad", "sandbox problem"] };
+  const runs = st.runs || [];
+  const when = (ts) => { if (!ts) return "—"; const d = new Date(ts); return isNaN(d) ? ts : d.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }); };
+  const runTable = el("table", { class: "mt runs" },
+    el("thead", {}, el("tr", {}, ...["#", "Started", "Outcome", "Took", "Working", "Paused for you", "Milestones done", "Turns", "Checks passed", "Needed you", "Tokens"].map(h => el("th", { text: h })))),
+    el("tbody", {}, ...runs.map((r, i) => {
+      const [g, cls, label] = !r.outcome ? (i === 0 && live ? ["▶", "", "running"] : ["?", "dim", "ended (no record)"]) : (OUTCOME[r.outcome] || ["", "", r.outcome]);
+      return el("tr", {},
+        el("td", { class: "dim", text: String(r.n) }),
+        el("td", { text: when(r.start_ts), title: `${(r.start_ts || "").replace("T", " ")} → ${(r.end_ts || "").replace("T", " ")}${r.model ? ` · ${r.model}` : ""}` }),
+        el("td", {}, el("span", { class: cls, text: g }), ` ${label}`),
+        el("td", { text: fmtT(r.wall_seconds) }),
+        el("td", { text: r.turns ? fmtT(r.seconds) : "—" }),
+        el("td", { text: r.paused_seconds ? `${fmtT(r.paused_seconds)} (${r.pauses}×)` : "—" }),
+        el("td", { text: r.done.length ? r.done.map(n => `#${n}`).join(" ") : "—" }),
+        el("td", { text: r.turns ? String(r.turns) : "—" }),
+        el("td", { text: r.turns ? `${r.checks_passed}/${r.turns}` : "—" }),
+        el("td", { text: r.escalations ? `${r.escalations}${r.auto_resolved ? ` (${r.auto_resolved} auto)` : ""}` : r.auto_resolved ? `0 (${r.auto_resolved} auto)` : "—" }),
+        el("td", { text: r.tokens ? fmtN(r.tokens) : "—" }));
+    })));
+
   const fileRows = st.files.map(([f, n]) => [f, n]);
   const filesList = hbars(fileRows);
   filesList.querySelectorAll(".hb .lbl").forEach((n, i) => { n.style.cursor = "pointer"; n.style.color = "var(--accent)"; n.onclick = () => { switchTab("files"); openFile(st.files[i][0]); }; });
@@ -2079,6 +2125,7 @@ function renderStats() {
   box.replaceChildren(kpis,
     section("Turn timeline", st.turns_omitted ? `latest ${st.turns.length} turns` : "every turn, oldest to newest", el("div", { class: "tl", id: "tl" })),
     section("Milestones", "", el("div", { style: "overflow-x:auto" }, table)),
+    runs.length ? section("Runs", runs.length > 1 ? "newest first, one row per start" : "one row per start", el("div", { style: "overflow-x:auto" }, runTable)) : null,
     el("div", { class: "grid2" },
       section("Why the supervisor stepped in", "per turn", hbars(st.interventions.map(([r, n]) => [r.replace(/^(\w+): /, (m, d) => ({ nudge: "Nudged: ", restart: "Restarted: ", escalate: "Asked you: " }[d] || m)), n]))),
       section("How turns ended", "", hbars(st.ends.map(([e, n]) => [{ finished: "agent said finished", message: "agent replied / stopped", iter_cap: "hit action cap", stuck: "stuck (looping)", error: "error" }[e] || e, n]))),
@@ -2164,7 +2211,10 @@ function renderTimeline() {
     el("span", { text: "unmarked = nudged to keep going" }));
   host.replaceChildren(s, tip, legend);
 }
-window.addEventListener("resize", () => { clearTimeout(S.resizeT); S.resizeT = setTimeout(() => { if (S.tab === "stats") renderTimeline(); }, 150); });
+window.addEventListener("resize", () => { clearTimeout(S.resizeT); S.resizeT = setTimeout(() => {
+  if (S.tab === "stats") renderTimeline();
+  if (S.tab === "plan" && !phone() && S.view === "project") switchTab("chat");
+}, 150); });
 
 function confirmLeave() {
   if (settingsDirty() && !confirm("Discard unsaved settings?")) return false;
@@ -2667,7 +2717,7 @@ function addFeed(r, isLive) {
   if (++S.feedCount > 2500) { feed.firstChild.remove(); S.feedCount--; }
 }
 function scrollFeed(force) {
-  if (S.view !== "project" || S.tab === "files" || S.tab === "stats") return;
+  if (S.view !== "project" || S.tab === "files" || S.tab === "stats" || S.tab === "plan") return;
   const pane = $(`#pane-${S.tab}`);
   if (pane && (force || $("#f-follow").checked)) pane.scrollTop = pane.scrollHeight;
 }

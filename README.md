@@ -104,6 +104,11 @@ lich pc --check
 This needs `lich pc` running on the PC (see the quick start) when Lich runs on
 another machine; without it, pausing is off and the run log says so.
 
+`lich pc` also keeps the PC from going to sleep while Ollama has a model loaded
+or Lich used it in the last 10 minutes. The screen still turns off on your
+power plan's schedule; only sleep is held off. Once Lich is done, the PC sleeps
+as usual.
+
 ## Windows tests
 
 Building a Windows `.exe` works on Linux (the sandbox has the
@@ -137,9 +142,19 @@ stays in the sandbox.
 | `run_check` | the milestone's check, exactly as Lich runs it |
 | `finish`, `stuck` | done / ask the user |
 
-Old tool output is trimmed and the oldest steps are dropped to stay under
-`max_input_tokens`. The agent keeps short notes in `AGENTS.md`, which every
-milestone starts with, so it doesn't re-explore the project each time.
+Each milestone starts with a fresh conversation and a brief, so the agent
+doesn't spend its first steps exploring:
+
+- what the previous milestone changed and how its check ended;
+- a code map: every source file's functions, types and tests, one line each;
+- the files this milestone most likely needs, in full (named in the
+  instructions or check, or changed last milestone);
+- the agent's own notes in `AGENTS.md`.
+
+The brief takes up to `brief_share` (25%) of `max_input_tokens`. During the
+milestone, old tool output is trimmed and the oldest steps are dropped to stay
+under `max_input_tokens`. Set `num_ctx` to the context size Lich should ask
+Ollama for on every call (0 leaves Ollama's own setting).
 
 **Where commands run** (`backend`):
 
@@ -162,6 +177,8 @@ matter most:
 |---|---|---|
 | `ollama_url`, `model` | | where your model is |
 | `max_input_tokens` | 34000 | keep well under the model's context window, or Ollama silently cuts prompts |
+| `num_ctx` | 0 | context size sent to Ollama on every call; 0 = Ollama's setting |
+| `brief_share` | 0.25 | share of `max_input_tokens` for the milestone brief; 0 = off |
 | `auto_resolve_after` | 180 | seconds before Lich solves a help request itself; 0 = always wait |
 | `windows_pc`, `windows_pc_token` | | your PC running `lich pc` ([Windows tests](#windows-tests)) |
 | `pause_on_user`, `pause_vram_mb`, `resume_after` | on, 2500, 120 | [sharing the PC](#sharing-the-pc) |

@@ -299,6 +299,7 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
     from http import HTTPStatus
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+    from .awake import Keeper
     from .usage import Meter
 
     cfg = cfg if cfg is not None else load_config()
@@ -306,6 +307,7 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
     runner = runner or runner_from_config(cfg)
     meter = Meter(ollama_url)
     latest: dict = {"sample": meter.sample()}
+    keeper = Keeper()  # no sleep (screen may turn off) while Ollama or Lich needs this PC
 
     def sample_forever():  # readings take a couple of seconds; serve the latest at once
         while True:
@@ -313,6 +315,8 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
                 latest["sample"] = meter.sample()
             except Exception as exc:
                 latest["sample"] = {"error": f"{type(exc).__name__}: {exc}"}
+            keeper.tick(latest["sample"])
+            latest["sample"]["awake"] = keeper.why
             time.sleep(2)
 
     threading.Thread(target=sample_forever, name="usage-sampler", daemon=True).start()
@@ -332,6 +336,7 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
         def do_GET(self):
             if self.path.rstrip("/") != "/usage":
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            keeper.touch()
             return self._json(HTTPStatus.OK, latest["sample"])
 
         def do_POST(self):
@@ -349,6 +354,7 @@ def serve(host: str, port: int, ollama_url: str, cfg: dict | None = None, runner
                 command, timeout = str(data["command"]), int(data.get("timeout") or 900)
             except (ValueError, KeyError) as exc:
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": f"bad request: {exc}"})
+            keeper.touch()
             print(f"[lich pc] {time.strftime('%H:%M:%S')} run: {command[:200]}", file=sys.stderr, flush=True)
             result = runner.run(archive, command, timeout)
             print(f"[lich pc] {time.strftime('%H:%M:%S')} -> {result.get('error') or ('exit ' + str(result['exit_code']))}",

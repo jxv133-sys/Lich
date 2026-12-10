@@ -233,6 +233,7 @@ class Supervisor:
     def _infra(self, exc: Exception) -> None:
         """An infrastructure error: say so plainly. Nothing about the project was judged."""
         self.infra_error = str(exc)
+        self._outcome = "sandbox problem"
         self.log.event("infra_error", error=self.infra_error[:3000])
         self.log.say(f"Sandbox problem; the run stopped and no check result was counted:\n{self.infra_error}")
         self.log.chat({"role": "system", "level": "error",
@@ -317,6 +318,18 @@ class Supervisor:
         return LiteAgent(s), backend, backend.mount_point
 
     def run(self) -> bool:
+        """One run, bracketed by run_start/run_end log records for the Stats tab."""
+        self._outcome = ""
+        self.log.event("run_start", model=self.settings.model, pending=len(self.contract.pending()))
+        ok = False
+        try:
+            ok = self._run()
+            return ok
+        finally:
+            self.log.event("run_end", outcome=self._outcome or ("finished" if ok else "not finished"),
+                           done=len(self.contract.completed()), total=len(self.contract.milestones))
+
+    def _run(self) -> bool:
         s = self.settings
         if not self.contract.pending() and not s.final_review:
             self.log.say("All milestones are already done.")
@@ -328,6 +341,8 @@ class Supervisor:
             return False
 
         with ExitStack() as stack:
+            from .awake import held
+            stack.enter_context(held())  # Lich on Windows: no sleep mid-run (screen may still turn off)
             self._start_gate(stack)
             try:
                 workspace = stack.enter_context(context)
@@ -356,9 +371,11 @@ class Supervisor:
                 self._infra(exc)
                 return False
             except Quit:
+                self._outcome = "stopped"
                 self.log.say("Stopped. Progress is saved; run again to resume.")
                 return False
             except KeyboardInterrupt:
+                self._outcome = "interrupted"
                 self.log.say("Interrupted. Progress is saved; run again to resume.")
                 return False
             finally:

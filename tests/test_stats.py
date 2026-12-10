@@ -50,3 +50,26 @@ def test_compute_without_token_data_reports_unknown():
 def test_reason_group_drops_counts_and_details():
     assert reason_group("error, retrying (2/3): Timeout talking to model") == "error, retrying"
     assert reason_group("check `cargo build` passes") == "check passes"
+
+
+def test_runs_are_listed_newest_first_with_outcome_and_pauses():
+    records = [
+        {"kind": "run_start", "ts": "2026-01-01T10:00:00", "model": "qwen"},
+        turn("2026-01-01T10:05:00", 1, decision="done", duration=200),
+        {"kind": "pause", "ts": "2026-01-01T10:06:00"},
+        {"kind": "resume", "ts": "2026-01-01T10:16:00", "seconds": 600},
+        {"kind": "run_end", "ts": "2026-01-01T10:20:00", "outcome": "stopped"},
+        {"kind": "run_start", "ts": "2026-01-02T09:00:00", "model": "qwen"},
+        turn("2026-01-02T09:03:00", 2, duration=100),
+    ]
+    runs = compute(_contract(), records)["runs"]
+    assert [r["n"] for r in runs] == [2, 1]
+    first = runs[1]
+    assert first["outcome"] == "stopped" and first["done"] == [1] and first["pauses"] == 1
+    assert first["paused_seconds"] == 600 and first["wall_seconds"] == 1200
+    assert runs[0]["outcome"] == "" and runs[0]["turns"] == 1
+
+
+def test_old_logs_split_into_runs_at_long_gaps():
+    records = [turn("2026-01-01T10:00:00", 1), turn("2026-01-01T20:00:00", 1)]
+    assert len(compute(_contract(), records)["runs"]) == 2
