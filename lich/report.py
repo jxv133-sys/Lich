@@ -16,6 +16,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+from . import consult
 from .contract import Contract
 from .stats import compute
 
@@ -164,7 +165,8 @@ def setup(settings) -> dict:
         "model": s.model, "consult_model": s.consult_model or None,
         "num_ctx": s.num_ctx, "max_input_tokens": s.max_input_tokens, "max_output_tokens": s.max_output_tokens,
         "temperature": s.temperature, "iterations_per_turn": s.iterations_per_turn, "brief_share": s.brief_share,
-        "consult_after_minutes": s.consult_after_minutes, "auto_resolve_after": s.auto_resolve_after,
+        "consult_after_minutes": s.consult_after_minutes,
+        "consult_for": sorted(k for k, key in consult.TASKS.items() if getattr(s, key, False)), "auto_resolve_after": s.auto_resolve_after,
         "windows_pc": bool(s.windows_pc), "pause_on_user": bool(s.pause_on_user),
         "final_review": bool(s.final_review), "test_guard": bool(s.test_guard),
     }

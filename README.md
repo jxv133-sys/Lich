@@ -279,6 +279,11 @@ calls where being right matters more than being fast:
 - help requests nobody answered in time;
 - the final review.
 
+Each job has its own switch (Settings → Consultant, or in `lich.toml`):
+`consult_plan`, `consult_stuck`, `consult_rescue` and `consult_review` are on;
+`consult_goal` ("shape with assist"), `consult_draft` (drafting a milestone)
+and `consult_ideas` (the ideas chat) are off, since you wait on those.
+
 It may spill from VRAM into RAM; a mixture-of-experts model (few parameters
 active per token) stays usable there, a big dense one doesn't. Loading it
 pushes the main model out of VRAM for a minute or two each time. If it isn't

@@ -42,9 +42,10 @@ def cmd_plan(args, settings: Settings) -> int:
         print(f"{Contract.path_for(project)} already exists (use --force to replace it).")
         return 1
     project.mkdir(parents=True, exist_ok=True)
-    print(f"Planning with {settings.model}...", flush=True)
-    contract = plan(args.goal, settings.ollama_url, settings.model, timeout=settings.llm_timeout,
-                    windows=bool(settings.windows_pc))
+    from . import consult
+    print(f"Planning with {consult.pick(settings, 'plan')[1]}...", flush=True)
+    contract, _who, _secs = consult.ask(settings, lambda url, model, timeout: plan(
+        args.goal, url, model, timeout=timeout, windows=bool(settings.windows_pc)), log=print, task="plan")
     path = contract.save(project)
     _print_contract(contract)
     print(f"\nSaved to {path}\nReview and edit it (especially the check commands), then run:")
@@ -113,9 +114,10 @@ def cmd_auto(args, settings: Settings) -> int:
             )
             return 1
         project.mkdir(parents=True, exist_ok=True)
-        print(f"Planning '{project}' with {settings.model}...", flush=True)
-        contract = plan(goal, settings.ollama_url, settings.model, timeout=settings.llm_timeout,
-                        windows=bool(settings.windows_pc))
+        from . import consult
+        print(f"Planning '{project}' with {consult.pick(settings, 'plan')[1]}...", flush=True)
+        contract, _who, _secs = consult.ask(settings, lambda url, model, timeout: plan(
+            goal, url, model, timeout=timeout, windows=bool(settings.windows_pc)), log=print, task="plan")
         contract.save(project)
         if _truthy(os.environ.get("REVIEW_PLAN")):
             _print_contract(contract)

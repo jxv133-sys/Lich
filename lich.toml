@@ -20,6 +20,14 @@ consult_url = ""
 consult_timeout = 2400
 consult_after_minutes = 30
 consult_max = 2
+# Which jobs go to the consultant (only when consult_model is set).
+consult_plan = true      # goal -> milestones
+consult_review = true    # the final review
+consult_rescue = true    # help requests nobody answered
+consult_stuck = true     # a milestone past consult_after_minutes
+consult_goal = false     # "shape with assist"
+consult_draft = false    # drafting one milestone
+consult_ideas = false    # the ideas chat (slow from RAM)
 # Stream the agent's output token by token so the web UI shows it as it's
 # written. Turn off if your Ollama version mishandles streaming with tools.
 stream = true

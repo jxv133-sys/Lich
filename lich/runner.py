@@ -202,7 +202,7 @@ class Supervisor:
     def _consult_due(self, worked: float, done: int) -> bool:
         s = self.settings
         every = (s.consult_after_minutes or 0) * 60
-        return every > 0 and done < (s.consult_max or 0) and worked >= every * (done + 1)
+        return bool(s.consult_stuck) and every > 0 and done < (s.consult_max or 0) and worked >= every * (done + 1)
 
     def _consult(self, milestone: Milestone, decision: Decision, check: CheckResult, worked: float, attempt: int) -> str:
         """A milestone is taking too long: a smarter model looks at it with fresh eyes. Returns guidance, or ""."""
@@ -210,7 +210,7 @@ class Supervisor:
 
         n = self.contract.index_of(milestone)
         s = self.settings
-        who = consult.consultant(s)
+        who = consult.consultant(s, "stuck")
         self.log.say(f"Milestone {n} has taken {_mins(worked)} without passing: asking "
                      f"{who[1] if who else s.model} for a fresh look (consult {attempt}/{s.consult_max}).")
         self.log.chat({"role": "system", "level": "info", "text":
@@ -226,7 +226,7 @@ class Supervisor:
                 tree=tree, sources=sources)
             self._hold()
             found, model, secs = consult.ask(
-                s, lambda url, mdl, timeout: rescue.ask_rescuer(prompt, url, mdl, timeout), log=self.log.say)
+                s, lambda url, mdl, timeout: rescue.ask_rescuer(prompt, url, mdl, timeout), log=self.log.say, task="stuck")
         except Exception as exc:
             self.log.event("consult", n=n, attempt=attempt, error=f"{type(exc).__name__}: {exc}"[:500])
             self.log.say(f"The consult failed ({type(exc).__name__}); carrying on as before.")
@@ -531,7 +531,7 @@ class Supervisor:
             self._hold()
             prompt = review.review_prompt(self.contract, tree, sources)
             found, who, secs = consult.ask(s, lambda url, model, timeout: review.ask_reviewer(prompt, url, model, timeout),
-                                           log=self.log.say)
+                                           log=self.log.say, task="review")
             requirements += found
             self.log.say(f"The review's requirements came from {who} ({_mins(secs)}).")
         except Exception as exc:  # model down, bad JSON...: report it, still run the suite checks
@@ -880,7 +880,8 @@ class Supervisor:
                 check_output=check.output, tried=list(milestone.notes), notes=self._read_notes(),
                 tree=tree, sources=sources)
             found, who, secs = consult.ask(
-                self.settings, lambda url, model, timeout: rescue.ask_rescuer(prompt, url, model, timeout), log=self.log.say)
+                self.settings, lambda url, model, timeout: rescue.ask_rescuer(prompt, url, model, timeout), log=self.log.say,
+                task="rescue")
             self.log.say(f"Diagnosis by {who} ({_mins(secs)}).")
         except Exception as exc:  # the model is down or answered nonsense: still don't sit idle
             self.log.event("auto_resolve", title=milestone.title, outcome="fallback", error=f"{type(exc).__name__}: {exc}")

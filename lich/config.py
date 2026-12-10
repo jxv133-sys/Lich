@@ -36,6 +36,14 @@ class Settings:
     consult_timeout: int = 2400
     consult_after_minutes: int = 30   # consult when a milestone has been worked on this long; 0 = only on help requests
     consult_max: int = 2              # per milestone
+    # Which jobs go to the consultant (when consult_model is set).
+    consult_plan: bool = True
+    consult_review: bool = True
+    consult_rescue: bool = True
+    consult_stuck: bool = True
+    consult_goal: bool = False
+    consult_draft: bool = False
+    consult_ideas: bool = False
     # Stream the model's output token by token, so the web UI can show it live.
     stream: bool = True
     # Rust/Python: a check that ran 0 tests, or passed because the agent skipped

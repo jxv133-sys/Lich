@@ -323,10 +323,12 @@ def chat_turn(chat: dict, user_text: str, settings, tools: Tools,
     if getattr(settings, "presence_penalty", 0):
         options["presence_penalty"] = settings.presence_penalty
     budget = int(settings.max_input_tokens * 3 * 0.8)
+    from . import consult
+    url, model, timeout = consult.pick(settings, "ideas")
 
     for _round in range(MAX_TOOL_ROUNDS + 1):
         payload = {
-            "model": settings.model, "stream": True, "options": opts(**options),
+            "model": model, "stream": True, "options": opts(**options),
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + _for_model(chat["messages"], budget),
             "tools": TOOLS if _round < MAX_TOOL_ROUNDS else [],  # last round: answer, no more tools
         }
@@ -336,7 +338,7 @@ def chat_turn(chat: dict, user_text: str, settings, tools: Tools,
         splitter, loop = ThinkSplitter(), RepetitionDetector()
         started = time.monotonic()
         try:
-            gen = stream(settings.ollama_url, payload, settings.llm_timeout)
+            gen = stream(url, payload, timeout)
             try:
                 for chunk in gen:
                     if chunk.get("error"):

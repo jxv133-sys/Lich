@@ -49,3 +49,22 @@ def test_consult_is_due_by_time_and_capped():
     assert not due(10 * 3600, 2)
     sup.settings.consult_after_minutes = 0
     assert not due(10 * 3600, 0)
+
+
+def test_tasks_can_be_switched_off():
+    from lich import consult
+    from lich.config import Settings
+
+    s = Settings(model="small", consult_model="big", consult_goal=False, consult_plan=True)
+    assert consult.pick(s, "plan")[1] == "big"
+    assert consult.pick(s, "goal")[1] == "small"
+    seen = []
+    out, who, _ = consult.ask(s, lambda url, model, timeout: seen.append(model) or "ok", task="goal")
+    assert (out, who, seen) == ("ok", "small", ["small"])
+    s.consult_goal = True
+    assert consult.ask(s, lambda url, model, timeout: model, task="goal")[0] == "big"
+    # every task has a setting with a default
+    for key in consult.TASKS.values():
+        assert isinstance(getattr(Settings(), key), bool)
+    # no consultant at all: everything goes to the main model
+    assert consult.pick(Settings(model="small"), "plan")[1] == "small"

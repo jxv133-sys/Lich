@@ -1557,7 +1557,7 @@ async function planNew() {
   if (!name) { $("#np-name").focus(); return toast("Give the project a folder name."); }
   $("#np-plan").disabled = true;
   S.planningName = name;
-  $("#np-status").replaceChildren(el("span", { text: `Planning with ${S.state.consult_model || S.state.model}` }));
+  $("#np-status").replaceChildren(el("span", { text: `Planning with ${S.state.plan_model || S.state.model}` }));
   setTimeout(refreshState, 300);  // picks up planning_info so the live panel shows at once
   try {
     await api("POST", "/api/projects", { name, goal });
