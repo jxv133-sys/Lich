@@ -239,6 +239,7 @@
   .legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: var(--series-1); vertical-align: -1px; margin-right: 5px; }
   .tip { position: absolute; pointer-events: none; z-index: 10; background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
     padding: 7px 9px; font-size: 12px; max-width: 320px; box-shadow: 0 6px 20px #000a; white-space: normal; }
+  .sharepre { max-height: 320px; overflow: auto; font-size: 11.5px; }
   .tip b { font-weight: 650; } .tip .dim { font-size: 11.5px; }
 
   /* final review */
@@ -2180,9 +2181,29 @@ function renderStats() {
       section("How turns ended", "", hbars(st.ends.map(([e, n]) => [{ finished: "agent said finished", message: "agent replied / stopped", iter_cap: "hit action cap", stuck: "stuck (looping)", error: "error" }[e] || e, n]))),
       section("Tools the agent used", "calls", hbars(st.tools, fmtN)),
       section("Most-changed files", "turns that changed it", filesList)),
-    el("div", { id: "model-sec" }));
+    el("div", { id: "model-sec" }), shareSection());
   renderTimeline(); renderModel();
   statsIntro(box);
+}
+// Anonymous statistics to paste into a chat about improving Lich (report.py):
+// numbers and Lich's own labels only, never names, goals, code, files or output.
+function shareSection() {
+  const pre = el("pre", { class: "mono sharepre" }), d = el("details", { class: "hidden" }, el("summary", { class: "dim", text: "What gets copied" }), pre);
+  const copy = async (all) => {
+    try {
+      const data = await api("GET", all ? "/api/report" : `/api/projects/${encodeURIComponent(S.current)}/report`);
+      const text = JSON.stringify(data, null, 1);
+      pre.textContent = text; d.classList.remove("hidden");
+      try { await navigator.clipboard.writeText(text); toast("Copied. Paste it into your chat about Lich.", "ok"); }
+      catch (e) { d.open = true; toast("Couldn't copy automatically: select the text below and copy it."); }
+    } catch (e) { toast(e.message); }
+  };
+  return section("Share stats to improve Lich", "anonymous", el("div", { class: "dim", style: "font-size:12.5px;max-width:720px", text:
+      "Numbers and Lich's own labels only: time, turns, restarts, tools used, why the supervisor stepped in, tokens, settings. " +
+      "No project names, goals, milestone titles, commands, file names, code or output. Check it below before you paste it anywhere." }),
+    el("div", { class: "row", style: "margin-top:8px;flex-wrap:wrap" },
+      el("button", { class: "small", text: "Copy this project's stats", onclick: () => copy(false) }),
+      el("button", { class: "small", text: "Copy all projects' stats", onclick: () => copy(true) })), d);
 }
 // The first time the Stats tab opens for a project: tiles rise in, numbers
 // count up, bars grow. Later live refreshes just update in place.

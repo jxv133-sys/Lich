@@ -599,6 +599,22 @@ class App:
         data["max_input_tokens"] = self.settings.max_input_tokens
         return data
 
+    def report(self, name: str | None = None) -> dict:
+        """Anonymous statistics to share for improving Lich (see report.py): one project, or all."""
+        from . import report
+
+        if name:
+            paths = [self._require_contract(name)]
+        else:
+            paths = [p for p in sorted(self.root.iterdir()) if p.is_dir() and Contract.path_for(p).exists()]
+        projects = []
+        for path in paths:
+            try:
+                projects.append((path, Contract.load(path), RunLog(path, echo=False).read_all()))
+            except Exception:
+                continue
+        return report.build(self.settings, projects)
+
     def file(self, name: str, rel: str) -> dict:
         root = self._require_contract(name).resolve()
         target = (root / rel).resolve()
@@ -906,6 +922,10 @@ def make_handler(app: App, token: str | None):
                     return self._json(HTTPStatus.OK, app.files(route[1]))
                 if method == "POST" and route[:1] == ["projects"] and route[2:] == ["milestones", "draft"] and len(route) == 4:
                     return self._json(HTTPStatus.OK, app.draft_milestone(route[1], self._body()))
+                if method == "GET" and route == ["report"]:
+                    return self._json(HTTPStatus.OK, app.report())
+                if method == "GET" and len(route) == 3 and route[0] == "projects" and route[2] == "report":
+                    return self._json(HTTPStatus.OK, app.report(route[1]))
                 if method == "GET" and len(route) == 3 and route[0] == "projects" and route[2] == "stats":
                     return self._json(HTTPStatus.OK, app.stats(route[1]))
                 if method == "GET" and len(route) == 3 and route[0] == "projects" and route[2] == "file":

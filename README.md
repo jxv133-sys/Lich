@@ -191,6 +191,15 @@ pushes the main model out of VRAM for a minute or two each time. If it isn't
 set, or fails, the main model answers. `consult_url` can point at another
 machine's Ollama.
 
+## Sharing stats to improve Lich
+
+**Stats → Share stats to improve Lich** copies an anonymous report: time,
+turns, restarts, tools used, why the supervisor stepped in (as fixed
+categories), tokens, consults, run outcomes and Lich's settings. It never holds
+project names, goals, milestone titles, check commands, file names, code,
+output, addresses or tokens; projects are numbered. Expand **What gets copied**
+to read it before you paste it anywhere.
+
 ## Settings
 
 Everything is in `lich.toml`, with comments; the **settings page** (sliders
