@@ -1509,6 +1509,7 @@ const PLAN_PHASES = {
   loading: "Loading the model into memory first (it wasn't loaded; this can take a minute)...",
   reading: "The model is reading the goal and the rules...",
   writing: "Writing the plan",
+  splitting: "Splitting milestones that hold more than one task",
 };
 function planInfo(name) { return ((S.state && S.state.planning_info) || {})[name]; }
 function planTitles(text) { return [...(text || "").matchAll(/"title"\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map(m => { try { return JSON.parse(`"${m[1]}"`); } catch (e) { return m[1]; } }); }
@@ -1516,7 +1517,7 @@ function planSummary(name) {
   const i = planInfo(name); if (!i) return "planning...";
   const secs = duration(Date.now() / 1000 - i.started), n = planTitles(i.text).length;
   if (i.phase === "writing") return `writing plan · ${n ? n + " milestone" + (n > 1 ? "s" : "") + " · " : ""}${secs}`;
-  return `${i.phase === "loading" ? "loading model" : i.phase === "reading" ? "reading goal" : "waiting for Ollama"} · ${secs}`;
+  return `${i.phase === "loading" ? "loading model" : i.phase === "reading" ? "reading goal" : i.phase === "splitting" ? "splitting milestones" : "waiting for Ollama"} · ${secs}`;
 }
 function tickPlanning() {
   document.querySelectorAll("[data-plan]").forEach(n => { n.textContent = planSummary(n.dataset.plan); });

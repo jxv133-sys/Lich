@@ -86,7 +86,10 @@ LOGGING_RULES = """The program must be easy to debug when the user test-runs it 
 """
 
 PLANNER_PROMPT = """You plan software projects for a coding agent that works in a Linux (Debian) sandbox.
-Break the goal below into 3 to 8 small, sequential milestones. Each milestone must:
+Break the goal below into 3 to 12 small, sequential milestones. Each milestone must:
+- be ONE task: one feature or one change, proven by one check. If its title needs "and",
+  it is two milestones. Building or testing on Windows is its own milestone, after the
+  feature works on Linux. Integration ("wire X into main") is its own milestone too.
 - be small enough to finish by editing a few files,
 - build on the previous ones,
 - have a "check": ONE shell command, run from the project root, that exits with code 0
@@ -170,6 +173,72 @@ def parse_plan(goal: str, text: str) -> Contract:
     return Contract.from_dict(data)
 
 
+SPLIT_PROMPT = """You plan work for a coding agent. A milestone in its plan may hold more than one task,
+which makes the agent lose its way. Each milestone must be ONE task (one feature or one change)
+with ONE check: a shell command run from the project root that exits 0 only when that task is done.
+{check_rules}
+If the milestone below is really one task, return it unchanged as a one-item list. Otherwise
+split it into 2 to 4 sequential milestones, in order, each with its own title (starts with a
+verb, no "and"), instructions (1-4 sentences, including which tests to write) and check. Keep
+everything the original asked for; add nothing new.
+
+Overall goal of the project:
+{goal}
+
+The milestone:
+Title: {title}
+Instructions: {instructions}
+Check: {check}
+
+Reply with JSON only."""
+
+SPLIT_SCHEMA = {"type": "object", "properties": {"milestones": PLAN_SCHEMA["properties"]["milestones"]},
+                "required": ["milestones"]}
+MAX_MILESTONES = 14
+
+_JOINED = re.compile(r"\s(?:and|&|\+|then|plus)\s|;\s|,\s*(?:and\s|then\s)", re.IGNORECASE)
+_TEST_RUN = re.compile(r"\b(?:cargo\s+(?:test|run)|pytest)\b")
+
+
+def looks_compound(title: str, instructions: str, check: str) -> bool:
+    """A cheap guess that a milestone holds more than one task (the model decides for sure)."""
+    sentences = [x for x in re.split(r"(?<=[.!?])\s+", instructions.strip()) if x]
+    return bool(_JOINED.search(f" {title} ")) or len(_TEST_RUN.findall(check)) >= 2 or len(sentences) >= 6
+
+
+def split_compound(contract: Contract, ollama_url: str, model: str, timeout: float = 900,
+                   windows: bool = False, on_progress=None) -> Contract:
+    """Ask the model to split each pending milestone that looks like more than one task.
+    Milestones that look fine, and any split that fails, stay as they were."""
+    out = []
+    room = MAX_MILESTONES - len(contract.milestones)
+    for m in contract.milestones:
+        if m.status != "pending" or room <= 0 or not looks_compound(m.title, m.instructions, m.check):
+            out.append(m)
+            continue
+        if on_progress:
+            on_progress({"phase": "splitting", "delta": "", "tokens": 0})
+        prompt = SPLIT_PROMPT.format(check_rules=check_rules(windows), goal=contract.goal, title=m.title,
+                                     instructions=m.instructions, check=m.check)
+        try:
+            response = _post_json(ollama_url.rstrip("/") + "/api/chat", {
+                "model": model, "stream": False, "think": False, "format": SPLIT_SCHEMA,
+                "options": opts(temperature=0.2), "messages": [{"role": "user", "content": prompt}]}, timeout)
+            text = re.sub(r"<think>.*?</think>", "", response["message"]["content"], flags=re.DOTALL)
+            match = re.search(r"\{.*\}", text, flags=re.DOTALL)
+            parts = Contract.from_dict({"goal": contract.goal, **json.loads(match.group(0))}).milestones if match else []
+        except Exception:
+            parts = []
+        parts = [p for p in parts if p.title.strip() and p.check.strip()][:4]
+        if len(parts) < 2:
+            out.append(m)
+            continue
+        room -= len(parts) - 1
+        out.extend(parts)
+    contract.milestones = out
+    return contract
+
+
 def plan(goal: str, ollama_url: str, model: str, timeout: float = 900, windows: bool = False,
          on_progress=None) -> Contract:
     """`on_progress`: see _stream_json (streams the call; without it, one plain request)."""
@@ -186,7 +255,8 @@ def plan(goal: str, ollama_url: str, model: str, timeout: float = 900, windows: 
         },
         timeout,
     )
-    return parse_plan(goal, response["message"]["content"])
+    contract = parse_plan(goal, response["message"]["content"])
+    return split_compound(contract, ollama_url, model, timeout, windows, on_progress)
 
 
 MILESTONE_SCHEMA = {
@@ -208,6 +278,7 @@ the milestone is truly done.
 the existing milestones' checks).
 "title": short, starts with a verb. "instructions": WHAT to build, concretely, in 1-4
 sentences, including which tests to write so the check can run them. No code.
+It must be ONE task (if its title would need "and", write only the first part).
 
 Overall goal of the project:
 {goal}
