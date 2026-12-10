@@ -24,6 +24,9 @@ class Settings:
     # always room to answer. The agent drops its oldest steps to stay under this.
     max_input_tokens: int = 34000
     max_output_tokens: int = 8000
+    # Context window sent with every call (0 = the model's own num_ctx). Same on all
+    # calls, or Ollama reloads the model each time it changes.
+    num_ctx: int = 0
     temperature: float = 0.7
     llm_timeout: int = 900
     # Stream the model's output token by token, so the web UI can show it live.
@@ -62,6 +65,9 @@ class Settings:
     # The agent keeps AGENTS.md (project notes) up to date and sees it at the
     # start of every milestone, so fresh conversations don't forget decisions.
     notes: bool = True
+    # Share of max_input_tokens a milestone starts with: code map, previous
+    # milestone's handoff and the files it most likely needs (brief.py). 0 = off.
+    brief_share: float = 0.25
     # When the agent needs help and nobody answers within this many seconds,
     # the supervisor diagnoses the problem itself (one model call) and retries
     # with that as guidance; after `auto_resolve_attempts` such tries it skips
@@ -114,5 +120,8 @@ class Settings:
             if key not in limit_names:
                 raise ValueError(f"unknown limit {key!r} in {source}")
             setattr(self.limits, key, value)
+        from .ollama_opts import configure
+
+        configure(self)
         if self.backend not in ("docker", "wsl", "local"):
             raise ValueError(f"backend must be \"docker\", \"wsl\" or \"local\", not {self.backend!r} (in {source})")

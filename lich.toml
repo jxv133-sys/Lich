@@ -7,6 +7,9 @@ model = "qwen-abl:latest"
 # model always has room to reply. The agent drops its oldest steps to fit this.
 max_input_tokens = 34000
 max_output_tokens = 8000
+# Context window sent with every call; 0 = the model's own num_ctx. Set it if
+# Stats → Model says Ollama's window is too small (e.g. 49152 for qwen-abl).
+num_ctx = 0
 temperature = 0.7
 llm_timeout = 900
 # Stream the agent's output token by token so the web UI shows it as it's
@@ -55,6 +58,9 @@ review_rounds = 2
 # the supervisor diagnoses the problem itself and retries with that; after
 # auto_resolve_attempts tries it skips the milestone. 0 = always wait for you.
 auto_resolve_after = 180
+# Each milestone starts with a code map, what the previous milestone changed and
+# the files it most likely needs, in up to this share of max_input_tokens. 0 = off.
+brief_share = 0.25
 auto_resolve_attempts = 2
 # Pause while you use the computer Ollama runs on: when other programs need the
 # VRAM (a game, an editor...), or you're at the keyboard and RAM is short, the

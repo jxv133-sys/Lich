@@ -40,6 +40,9 @@ SCHEMA: list[dict] = [
          help="The Ollama model the agent, planner, review and Ideas chat use."),
     dict(key="max_input_tokens", group="Model & Ollama", label="Max prompt size (tokens)", type="int", min=2000, max=1_000_000,
          help="The agent drops its oldest steps to stay under this. Keep it well below the model's context window (Stats → Model shows it) or Ollama silently cuts prompts."),
+    dict(key="num_ctx", group="Model & Ollama", label="Context window (num_ctx)", type="int", min=0, max=1_000_000,
+         help="Sent with every call so Ollama can't silently use a smaller window. 0 = the model's own setting "
+              "(Stats → Model shows it). Must exceed max prompt + max reply. Changing it reloads the model once."),
     dict(key="max_output_tokens", group="Model & Ollama", label="Max reply size (tokens)", type="int", min=256, max=200_000,
          help="Longest single reply. Reasoning counts toward it."),
     dict(key="temperature", group="Model & Ollama", label="Temperature", type="float", min=0, max=2, step=0.05,
@@ -97,6 +100,9 @@ SCHEMA: list[dict] = [
     dict(key="auto_resolve_after", group="Runs", label="Auto-resolve after (seconds)", type="int", min=0, max=86_400,
          help="When the agent needs help and nobody answers this long, the supervisor diagnoses the problem itself "
               "and retries with that. 0 = always wait for you."),
+    dict(key="brief_share", group="Runs", label="Milestone brief (share of prompt)", type="float", min=0, max=0.6, step=0.05,
+         help="Each milestone starts with a code map, what the previous milestone changed and the files it most likely "
+              "needs, using up to this share of the max prompt size, so the agent doesn't spend its first steps exploring. 0 = off."),
     dict(key="auto_resolve_attempts", group="Runs", label="Auto-resolve attempts", type="int", min=0, max=20,
          help="Automatic diagnoses per milestone; after that it's skipped so an unattended run keeps going."),
     # --- Pause while you use the computer

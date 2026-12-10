@@ -149,7 +149,9 @@ class LiteAgent:
                 opts[key] = getattr(s, key)
         if getattr(s, "presence_penalty", 0):
             opts["presence_penalty"] = s.presence_penalty
-        return opts
+        from .ollama_opts import opts as common
+
+        return common(**opts)
 
 
 class LiteConversation:

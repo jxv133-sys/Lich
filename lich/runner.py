@@ -199,6 +199,23 @@ class Supervisor:
         output = (before.output.rstrip() + "\n" if before.output.strip() else "") + f"--- on Windows: {command}\n{res.output}"
         return CheckResult(res.passed, res.exit_code, output, before.seconds + res.seconds, infra=res.infra)
 
+    def _brief(self, milestone: Milestone) -> str:
+        """Code map, handoff and likely files for the start of a conversation (brief.py)."""
+        from . import brief
+
+        share = self.settings.brief_share
+        if not share:
+            return ""
+        try:
+            text = brief.build(self.project_dir, self.contract, milestone, self.log.read_all(),
+                               int(self.settings.max_input_tokens * share))
+        except Exception as exc:  # never block a milestone on it
+            self.log.say(f"Couldn't build the milestone brief ({type(exc).__name__}: {exc}); starting without it.")
+            return ""
+        if text:
+            self.log.event("brief", milestone=self.contract.index_of(milestone), chars=len(text))
+        return text
+
     def _prepare(self, sandbox: Sandbox) -> None:
         """Verify the project folder is mounted, then run setup: the contract's
         commands and the project's own .lich-setup.sh. Any failure raises
@@ -528,7 +545,8 @@ class Supervisor:
             self._conversation = conversation
             notes = self._read_notes() if self.settings.notes else None  # fresh each conversation
             message = milestone_prompt(self.contract, milestone, handoff, notes=notes, where=sandbox.mount_point,
-                                       tree=progress.file_tree(self.project_dir, limit=60))
+                                       tree=progress.file_tree(self.project_dir, limit=60),
+                                       brief=self._brief(milestone))
             try:
                 while True:  # one iteration per turn
                     before = progress.snapshot(self.project_dir)

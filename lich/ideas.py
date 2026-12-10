@@ -15,6 +15,8 @@ page as NDJSON.
 
 from __future__ import annotations
 
+from .ollama_opts import opts
+
 import html
 import ipaddress
 import json
@@ -324,7 +326,7 @@ def chat_turn(chat: dict, user_text: str, settings, tools: Tools,
 
     for _round in range(MAX_TOOL_ROUNDS + 1):
         payload = {
-            "model": settings.model, "stream": True, "options": options,
+            "model": settings.model, "stream": True, "options": opts(**options),
             "messages": [{"role": "system", "content": SYSTEM_PROMPT}] + _for_model(chat["messages"], budget),
             "tools": TOOLS if _round < MAX_TOOL_ROUNDS else [],  # last round: answer, no more tools
         }

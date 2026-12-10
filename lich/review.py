@@ -14,6 +14,8 @@ I/O) so they are testable without the SDK or a model.
 
 from __future__ import annotations
 
+from .ollama_opts import opts
+
 import json
 import os
 import re
@@ -165,7 +167,7 @@ def ask_reviewer(prompt: str, ollama_url: str, model: str, timeout: float) -> li
             "stream": False,
             "think": False,
             "format": REVIEW_SCHEMA,
-            "options": {"temperature": 0.2},
+            "options": opts(temperature=0.2),
             "messages": [{"role": "user", "content": prompt}],
         },
         timeout,

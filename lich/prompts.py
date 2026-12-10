@@ -31,7 +31,7 @@ def notes_section(notes: str) -> str:
 
 
 def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = "", notes: str | None = None,
-                     tree: str = "", where: str = PROJECT_DIR) -> str:
+                     tree: str = "", where: str = PROJECT_DIR, brief: str = "") -> str:
     """`notes`: AGENTS.md's text ("" if missing), or None when project notes are turned off.
     `tree`: the project's file list, so the agent needn't explore to orient itself."""
     n = contract.index_of(milestone)
@@ -45,6 +45,7 @@ def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = ""
         f"Milestones already completed (do not redo them):\n{done_text}",
         *([notes_section(notes)] if notes is not None else []),
         *([f"Project files now:\n```\n{tree}\n```"] if tree and not handoff else []),
+        *([brief] if brief else []),
         f"YOUR TASK NOW, milestone {n} of {total}: {milestone.title}",
     ]
     if milestone.instructions:
@@ -70,7 +71,7 @@ def milestone_prompt(contract: Contract, milestone: Milestone, handoff: str = ""
     parts.append(
         "Rules:\n"
         "- Only work on this milestone. Later milestones come later.\n"
-        "- You already have the project notes and file list above. Don't spend steps orienting yourself "
+        "- You already have the project notes, file list, code map and the likely files above. Don't spend steps orienting yourself "
         "(ls, find, git status/log, cat of files you won't change); open only the files this milestone needs.\n"
         "- Work in small steps: create or edit ONE file per step, then run the check and fix errors.\n"
         "- Never write several files in one response.\n"

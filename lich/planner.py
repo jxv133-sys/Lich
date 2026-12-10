@@ -6,6 +6,8 @@ from a local model costs a minute of editing, not a failed run.
 
 from __future__ import annotations
 
+from .ollama_opts import opts
+
 import json
 import re
 import urllib.request
@@ -177,7 +179,7 @@ def plan(goal: str, ollama_url: str, model: str, timeout: float = 900, windows: 
             "stream": False,
             "think": False,
             "format": PLAN_SCHEMA,
-            "options": {"temperature": 0.3},
+            "options": opts(temperature=0.3),
             "messages": [{"role": "user", "content": PLANNER_PROMPT.format(goal=goal, check_rules=check_rules(windows), logging_rules=LOGGING_RULES)}],
         },
         timeout,
@@ -268,7 +270,7 @@ def draft_milestone(contract: Contract, description: str, tree: str, ollama_url:
             "stream": False,
             "think": False,
             "format": MILESTONE_SCHEMA,
-            "options": {"temperature": 0.3},
+            "options": opts(temperature=0.3),
             "messages": [{"role": "user", "content": prompt}],
         },
         timeout,
@@ -376,7 +378,7 @@ def assist_goal(idea: str, answers: list[dict], current_goal: str, ollama_url: s
             "stream": False,
             "think": False,
             "format": GOAL_SCHEMA,
-            "options": {"temperature": 0.4},
+            "options": opts(temperature=0.4),
             "messages": [{"role": "user", "content": prompt}],
         },
         timeout,

@@ -12,6 +12,8 @@ Pure parts (prompt, parsing) are testable without a model.
 
 from __future__ import annotations
 
+from .ollama_opts import opts
+
 import json
 import re
 from dataclasses import dataclass
@@ -111,7 +113,7 @@ def ask_rescuer(prompt: str, ollama_url: str, model: str, timeout: float) -> Res
             "model": model,
             "stream": False,
             "format": RESCUE_SCHEMA,
-            "options": {"temperature": 0.3},
+            "options": opts(temperature=0.3),
             "messages": [{"role": "user", "content": prompt}],
         },
         timeout,
