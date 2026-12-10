@@ -15,7 +15,7 @@ from contextlib import ExitStack
 from collections.abc import Callable
 from pathlib import Path
 
-from . import progress, review, testguard
+from . import consult, progress, review, testguard
 from .chat import LiveStream, chat_record
 from .collector import TurnCollector
 from .config import Settings
@@ -198,6 +198,49 @@ class Supervisor:
         res = WindowsPC(s.windows_pc, s.windows_pc_token).run(self.project_dir, command, s.check_timeout)
         output = (before.output.rstrip() + "\n" if before.output.strip() else "") + f"--- on Windows: {command}\n{res.output}"
         return CheckResult(res.passed, res.exit_code, output, before.seconds + res.seconds, infra=res.infra)
+
+    def _consult_due(self, worked: float, done: int) -> bool:
+        s = self.settings
+        every = (s.consult_after_minutes or 0) * 60
+        return every > 0 and done < (s.consult_max or 0) and worked >= every * (done + 1)
+
+    def _consult(self, milestone: Milestone, decision: Decision, check: CheckResult, worked: float, attempt: int) -> str:
+        """A milestone is taking too long: a smarter model looks at it with fresh eyes. Returns guidance, or ""."""
+        from . import rescue, review
+
+        n = self.contract.index_of(milestone)
+        s = self.settings
+        who = consult.consultant(s)
+        self.log.say(f"Milestone {n} has taken {_mins(worked)} without passing: asking "
+                     f"{who[1] if who else s.model} for a fresh look (consult {attempt}/{s.consult_max}).")
+        self.log.chat({"role": "system", "level": "info", "text":
+                       f"{_mins(worked)} on this milestone without a pass: consulting {who[1] if who else s.model}"
+                       + (" (a bigger model; it can take a few minutes)" if who else "") + "."}, milestone=n)
+        try:
+            tree, sources = review.gather_sources(self.project_dir, budget_chars=24_000)
+            prompt = rescue.rescue_prompt(
+                goal=self.contract.goal, title=milestone.title, instructions=milestone.instructions,
+                check=milestone.check, reason=f"no passing check after {_mins(worked)} of work ({decision.reason})",
+                details=decision.message if decision.message != decision.reason else "",
+                check_output=check.output, tried=list(milestone.notes), notes=self._read_notes(),
+                tree=tree, sources=sources)
+            self._hold()
+            found, model, secs = consult.ask(
+                s, lambda url, mdl, timeout: rescue.ask_rescuer(prompt, url, mdl, timeout), log=self.log.say)
+        except Exception as exc:
+            self.log.event("consult", n=n, attempt=attempt, error=f"{type(exc).__name__}: {exc}"[:500])
+            self.log.say(f"The consult failed ({type(exc).__name__}); carrying on as before.")
+            return ""
+        self.log.event("consult", n=n, attempt=attempt, model=model, seconds=round(secs),
+                       diagnosis=found.diagnosis, guidance=found.guidance, give_up=found.give_up)
+        if found.give_up:  # not ours to skip: say so, and let the usual limits ask the user
+            text = f"{model} thinks this milestone can't be done as specified:\n{found.diagnosis}"
+            self.log.chat({"role": "system", "level": "error", "text": text}, milestone=n)
+            self.log.say(text)
+            return ""
+        advice = f"[Consultant {model}, after {_mins(worked)}] {found.diagnosis}\nWhat to do: {found.guidance}".strip()
+        self.log.chat({"role": "system", "level": "info", "text": f"Consulted {model} ({_mins(secs)}):\n{advice}"}, milestone=n)
+        return advice
 
     def _take_files(self) -> dict | None:
         from .tools import take_baseline
@@ -465,9 +508,11 @@ class Supervisor:
         try:
             tree, sources = review.gather_sources(self.project_dir, int(s.max_input_tokens * 3 * 0.6))
             self._hold()
-            requirements += review.ask_reviewer(
-                review.review_prompt(self.contract, tree, sources), s.ollama_url, s.model, s.llm_timeout
-            )
+            prompt = review.review_prompt(self.contract, tree, sources)
+            found, who, secs = consult.ask(s, lambda url, model, timeout: review.ask_reviewer(prompt, url, model, timeout),
+                                           log=self.log.say)
+            requirements += found
+            self.log.say(f"The review's requirements came from {who} ({_mins(secs)}).")
         except Exception as exc:  # model down, bad JSON...: report it, still run the suite checks
             report["error"] = f"{type(exc).__name__}: {exc}"[:500]
 
@@ -568,6 +613,8 @@ class Supervisor:
         notes_at_start = self._read_notes()
         notes_reminded = env_reminded = False
         seen: set = set()  # (action, result) pairs this milestone, across conversations
+        worked = 0.0      # seconds of agent + check time on this milestone (pauses excluded)
+        consults = 0      # time-based consultant reviews so far
 
         while True:  # one iteration per conversation
             self.log.chat(
@@ -696,6 +743,18 @@ class Supervisor:
                         milestone.restarts = state.restarts
                         self.contract.save(self.project_dir)
                     self._check_stop()
+                    worked += agent_seconds + check_seconds
+                    if decision.action in (Action.NUDGE, Action.RESTART) and self._consult_due(worked, consults):
+                        consults += 1
+                        advice = self._consult(milestone, decision, check, worked, consults)
+                        if advice:
+                            milestone.notes.append(advice)
+                            self.contract.save(self.project_dir)
+                            state.new_conversation()
+                            handoff = handoff_note("a consultant reviewed the work and gave new guidance (in the milestone "
+                                                   "notes)", progress.file_tree(self.project_dir), milestone.check, check.output)
+                            self.log.say(f"Continuing milestone {n} in a fresh conversation with the consultant's advice.")
+                            break
                     if decision.action == Action.NUDGE:
                         message = decision.message
                         continue
@@ -793,14 +852,15 @@ class Supervisor:
         try:
             tree, sources = review.gather_sources(self.project_dir, budget_chars=16_000)
             self._hold()
-            found = rescue.ask_rescuer(
-                rescue.rescue_prompt(
-                    goal=self.contract.goal, title=milestone.title, instructions=milestone.instructions,
-                    check=milestone.check, reason=decision.reason,
-                    details=decision.message if decision.message != decision.reason else "",
-                    check_output=check.output, tried=list(milestone.notes), notes=self._read_notes(),
-                    tree=tree, sources=sources),
-                self.settings.ollama_url, self.settings.model, self.settings.llm_timeout)
+            prompt = rescue.rescue_prompt(
+                goal=self.contract.goal, title=milestone.title, instructions=milestone.instructions,
+                check=milestone.check, reason=decision.reason,
+                details=decision.message if decision.message != decision.reason else "",
+                check_output=check.output, tried=list(milestone.notes), notes=self._read_notes(),
+                tree=tree, sources=sources)
+            found, who, secs = consult.ask(
+                self.settings, lambda url, model, timeout: rescue.ask_rescuer(prompt, url, model, timeout), log=self.log.say)
+            self.log.say(f"Diagnosis by {who} ({_mins(secs)}).")
         except Exception as exc:  # the model is down or answered nonsense: still don't sit idle
             self.log.event("auto_resolve", title=milestone.title, outcome="fallback", error=f"{type(exc).__name__}: {exc}")
             found = rescue.Rescue(

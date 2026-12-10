@@ -29,6 +29,13 @@ class Settings:
     num_ctx: int = 0
     temperature: float = 0.7
     llm_timeout: int = 900
+    # The consultant: a bigger model (may spill into RAM) for planning, help requests,
+    # milestones that take too long, and the final review. "" = use `model` for those too.
+    consult_model: str = ""
+    consult_url: str = ""          # "" = ollama_url
+    consult_timeout: int = 2400
+    consult_after_minutes: int = 30   # consult when a milestone has been worked on this long; 0 = only on help requests
+    consult_max: int = 2              # per milestone
     # Stream the model's output token by token, so the web UI can show it live.
     stream: bool = True
     # Rust/Python: a check that ran 0 tests, or passed because the agent skipped

@@ -55,6 +55,18 @@ SCHEMA: list[dict] = [
          help="0 is off. Up to 1.5 makes reasoning models repeat themselves less (can hurt code a little)."),
     dict(key="llm_timeout", group="Model & Ollama", label="Model call timeout (s)", type="int", min=30, max=7200,
          help="How long one model call may take before it counts as failed."),
+    dict(key="consult_model", group="Consultant", label="Consultant model", type="str",
+         help="A bigger, smarter model for the few calls that matter most: planning, help requests, a milestone that's "
+              "taking too long, and the final review. It may spill into RAM and be slow; that's fine there. Empty = use the main model."),
+    dict(key="consult_url", group="Consultant", label="Consultant Ollama URL", type="str",
+         help="Empty = the main Ollama. Another machine with more memory works too."),
+    dict(key="consult_timeout", group="Consultant", label="Consultant timeout (s)", type="int", min=60, max=14400,
+         help="How long one consultant call may take (it's slow when it runs from RAM)."),
+    dict(key="consult_after_minutes", group="Consultant", label="Consult after (min)", type="int", min=0, max=600,
+         help="Ask the consultant when one milestone has been worked on this long without passing (and again after "
+              "as long again). 0 = only on help requests."),
+    dict(key="consult_max", group="Consultant", label="Consults per milestone", type="int", min=0, max=10,
+         help="At most this many time-based consults per milestone."),
     dict(key="stream", group="Model & Ollama", label="Stream replies", type="bool",
          help="Show the agent's reply as it's written. Turn off if your Ollama mishandles streaming with tool calls."),
     # --- Sandbox

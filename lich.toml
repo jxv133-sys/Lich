@@ -12,6 +12,14 @@ max_output_tokens = 8000
 num_ctx = 0
 temperature = 0.7
 llm_timeout = 900
+# The consultant: a bigger model (it may spill from VRAM into RAM) for the few
+# calls where smarter beats faster: planning, help requests, a milestone that has
+# taken consult_after_minutes without passing, the final review. "" = use model.
+consult_model = ""
+consult_url = ""
+consult_timeout = 2400
+consult_after_minutes = 30
+consult_max = 2
 # Stream the agent's output token by token so the web UI shows it as it's
 # written. Turn off if your Ollama version mishandles streaming with tools.
 stream = true

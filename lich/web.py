@@ -313,6 +313,7 @@ class App:
             "planning": sorted(self._planning),
             "planning_info": {k: v for k, v in self._planning_info.items() if k in self._planning},
             "model": self.settings.model,
+            "consult_model": self.settings.consult_model or "",
             "default_goal": self.default_goal(),
             "last_event": self.bus.since(10**12, timeout=0)[1],
         }
@@ -640,8 +641,11 @@ class App:
                               "tokens": p["tokens"], "delta": p["delta"], "started": info["started"]})
 
         try:
-            contract = plan(goal, self.settings.ollama_url, self.settings.model, timeout=self.settings.llm_timeout,
-                            windows=bool(self.settings.windows_pc), on_progress=progress)
+            from . import consult
+
+            windows = bool(self.settings.windows_pc)
+            contract, _who, _secs = consult.ask(self.settings, lambda url, model, timeout: plan(
+                goal, url, model, timeout=timeout, windows=windows, on_progress=progress))
         except Exception as exc:
             if self._planning.get(name) is not token:
                 raise ApiError(HTTPStatus.CONFLICT, "planning was cancelled") from exc

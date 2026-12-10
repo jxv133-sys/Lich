@@ -172,6 +172,25 @@ Ollama for on every call (0 leaves Ollama's own setting).
 If a project needs something outside its folder (a tool, a link), the agent
 puts the commands in `.lich-setup.sh`; it runs in every fresh sandbox.
 
+## The consultant
+
+Set `consult_model` to a bigger, smarter model and Lich uses it for the few
+calls where being right matters more than being fast:
+
+- planning (and splitting milestones that hold two tasks);
+- a milestone that has been worked on for `consult_after_minutes` (30) without
+  passing: it reads the code, the check output and what was tried, and its
+  advice goes into the milestone's notes for a fresh conversation (at most
+  `consult_max`, 2, per milestone);
+- help requests nobody answered in time;
+- the final review.
+
+It may spill from VRAM into RAM; a mixture-of-experts model (few parameters
+active per token) stays usable there, a big dense one doesn't. Loading it
+pushes the main model out of VRAM for a minute or two each time. If it isn't
+set, or fails, the main model answers. `consult_url` can point at another
+machine's Ollama.
+
 ## Settings
 
 Everything is in `lich.toml`, with comments; the **settings page** (sliders
@@ -182,6 +201,7 @@ matter most:
 |---|---|---|
 | `ollama_url`, `model` | | where your model is |
 | `max_input_tokens` | 34000 | keep well under the model's context window, or Ollama silently cuts prompts |
+| `consult_model` | | a bigger model for planning, help requests, slow milestones and the final review ([below](#the-consultant)) |
 | `num_ctx` | 0 | context size sent to Ollama on every call; 0 = Ollama's setting |
 | `brief_share` | 0.25 | share of `max_input_tokens` for the milestone brief; 0 = off |
 | `auto_resolve_after` | 180 | seconds before Lich solves a help request itself; 0 = always wait |
