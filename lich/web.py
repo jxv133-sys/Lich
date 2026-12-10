@@ -601,6 +601,13 @@ class App:
 
         path = self._require_contract(name)
         data = stats.compute(Contract.load(path), RunLog(path, echo=False).read_all())
+        job = self.job
+        supervisor = getattr(job, "supervisor", None) if job and job.project == name else None
+        if supervisor is not None:
+            try:
+                stats.add_live(data, supervisor.live_turn())
+            except Exception:
+                pass  # live numbers are a nicety; the logged stats still stand
         data["max_input_tokens"] = self.settings.max_input_tokens
         return data
 

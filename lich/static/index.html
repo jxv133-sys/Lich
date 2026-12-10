@@ -2012,12 +2012,15 @@ const DECISION = { done: ["✓", "st-ok", "milestone done"], restart: ["↻", "s
 const STATUS = { done: ["✓", "st-ok", "done"], skipped: ["⤼", "st-warn", "skipped"], pending: ["○", "dim", "pending"] };
 
 async function loadStats() {
+  S.statsTimer = null;
   if (S.view !== "project" || S.tab !== "stats") return;
   const name = S.current;
   try {
     const data = await api("GET", `/api/projects/${encodeURIComponent(name)}/stats`);
     if (name !== S.current || S.tab !== "stats") return;
     S.stats = data; renderStats();
+    // a turn in progress: keep the clock moving while the model thinks quietly
+    if (data.live && !S.statsTimer) S.statsTimer = setTimeout(loadStats, 10000);
   } catch (e) { toast(e.message); }
   loadModel();
 }
@@ -2088,7 +2091,7 @@ function section(title, note, ...kids) {
 function renderStats() {
   const box = $("#stats"); if (!box || !S.stats) return;
   const st = S.stats, t = st.totals;
-  if (!t.turns && !t.escalations) {
+  if (!t.turns && !t.escalations && !st.live) {
     box.replaceChildren(el("div", { class: "welcome", style: "margin:40px auto 10px", text: "No stats yet. They fill in as the agent works: every turn adds time, actions, check results and tokens." }),
       el("div", { id: "model-sec" }));
     renderModel();
@@ -2104,7 +2107,8 @@ function renderStats() {
     tile("Working time", fmtT(t.seconds), t.agent_seconds ? `agent ${fmtT(t.agent_seconds)} · checks ${fmtT(t.check_seconds)}` : "from log timestamps"),
     (st.runs || []).length ? (() => { const p = st.runs.reduce((a, r) => a + r.paused_seconds, 0);
       return tile("Runs", String(st.runs.length), p ? `paused ${fmtT(p)} for you` : "no pauses"); })() : null,
-    tile("Turns", String(t.turns), t.actions_per_turn != null ? `${t.actions_per_turn} actions per turn` : ""),
+    tile("Turns", String(t.turns), st.live ? `+1 in progress · ${st.live.actions} action${st.live.actions === 1 ? "" : "s"} so far`
+      : t.actions_per_turn != null ? `${t.actions_per_turn} actions per turn` : ""),
     tile("Agent actions", fmtN(t.actions), "tool calls"),
     tile("Check pass rate", `${pct}%`, `${t.checks_passed} passed · ${t.checks_failed} failed`),
     tile("Restarts", String(t.restarts), "fresh conversations"),
@@ -2833,7 +2837,7 @@ async function pollEvents() {
     try {
       const { events, last } = await api("GET", `/api/events?after=${S.lastEvent}`);
       setOnline(true);
-      let refresh = false, reload = false, files = false, stats = false;
+      let refresh = false, reload = false, files = false, stats = false, liveStats = false;
       if (last < S.lastEvent) { S.lastEvent = 0; refresh = reload = true; }  // server restarted: our state is stale
       for (const ev of events) {
         S.lastEvent = Math.max(S.lastEvent, ev.id);
@@ -2871,11 +2875,14 @@ async function pollEvents() {
         if (ev.kind === "job" && ev.status === "finished" && ev.project === S.current && S.view === "project") setTimeout(celebrate, 700);
         if (["job", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind) && ev.project === S.current) reload = true;
         if (["turn", "escalate", "guidance", "skip", "contract", "job", "review"].includes(ev.kind) && ev.project === S.current) stats = true;
+        // each model response (a reply or a tool call and its result) moves the live numbers
+        if (ev.kind === "chat" && ev.project === S.current && ["agent", "tool_call", "tool_result", "check"].includes(ev.role)) liveStats = true;
       }
       if (events.length) scrollFeed(false);
       if (refresh) scheduleRefresh(reload);
       if (files) scheduleFiles();
       if (stats && S.tab === "stats") { clearTimeout(S.statsTimer); S.statsTimer = setTimeout(loadStats, 800); }
+      else if (liveStats && S.tab === "stats" && !S.statsTimer) S.statsTimer = setTimeout(loadStats, 1200);  // throttled, not debounced
     } catch (e) {
       setOnline(false);
       await new Promise(r => setTimeout(r, 3000));

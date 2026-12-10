@@ -73,3 +73,22 @@ def test_runs_are_listed_newest_first_with_outcome_and_pauses():
 def test_old_logs_split_into_runs_at_long_gaps():
     records = [turn("2026-01-01T10:00:00", 1), turn("2026-01-01T20:00:00", 1)]
     assert len(compute(_contract(), records)["runs"]) == 2
+
+
+def test_live_turn_folds_into_stats():
+    from lich import stats
+
+    data = {"totals": {"actions": 3, "seconds": 10.0, "agent_seconds": 8.0, "prompt_tokens": 100, "completion_tokens": 20},
+            "milestones": [{"actions": 3, "seconds": 10.0, "tokens": 120}],
+            "tools": [("bash", 3)],
+            "runs": [{"outcome": "", "seconds": 10.0, "tokens": 120}]}
+    live = {"milestone": 1, "seconds": 5.0, "actions": 2, "tools": {"bash": 1, "read_file": 1},
+            "prompt_tokens": 50, "completion_tokens": 10}
+    out = stats.add_live(data, live)
+    assert out["live"] is live
+    assert out["totals"]["actions"] == 5 and out["totals"]["seconds"] == 15.0
+    assert out["totals"]["prompt_tokens"] == 150 and out["totals"]["completion_tokens"] == 30
+    assert out["milestones"][0]["tokens"] == 180
+    assert dict(out["tools"]) == {"bash": 4, "read_file": 1}
+    assert out["runs"][0]["tokens"] == 180
+    assert stats.add_live({"x": 1}, None) == {"x": 1}

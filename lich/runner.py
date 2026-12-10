@@ -72,6 +72,7 @@ class Supervisor:
         self._conversation = None
         self._milestone_n = 0  # tags chat records with the milestone they belong to
         # The model's output while it's still being generated (web UI only).
+        self._live_turn: dict | None = None
         self.live = LiveStream(lambda **rec: self.log.publish("stream", milestone=self._milestone_n, **rec))
         self._loop = RepetitionDetector()
         self._loop_checked = 0.0
@@ -117,6 +118,24 @@ class Supervisor:
             self.log.chat(record, milestone=self._milestone_n)
             if kind in ("ActionEvent", "MessageEvent"):  # each follows a model response
                 self._refresh_context()
+
+    def live_turn(self) -> dict | None:
+        """The turn in progress so far (not in the log until it ends), for live stats."""
+        live = self._live_turn
+        if live is None:
+            return None
+        try:
+            tokens, before = _token_usage(live["conversation"]), live["tokens_before"]
+        except Exception:
+            tokens, before = {"prompt": 0, "completion": 0}, {"prompt": 0, "completion": 0}
+        collector = live["collector"]
+        with collector._lock:
+            actions, tools = collector.actions, dict(collector.tool_counts)
+        seconds = time.monotonic() - live["started"] - (self._paused_seconds() - live["paused_before"])
+        return {"milestone": live["milestone"], "seconds": round(max(0.0, seconds), 1),
+                "actions": actions, "tools": tools,
+                "prompt_tokens": max(0, tokens["prompt"] - before["prompt"]),
+                "completion_tokens": max(0, tokens["completion"] - before["completion"])}
 
     def _refresh_context(self) -> None:
         """Publish how full the model's context is, after each model response.
@@ -663,6 +682,8 @@ class Supervisor:
                     collector.reset()
                     self._loop.reset()
                     self._looping = ""
+                    self._live_turn = dict(milestone=n, started=started, paused_before=paused_before,
+                                           tokens_before=tokens_before, collector=collector, conversation=conversation)
                     conversation.send_message(message)
                     exception = ""
                     try:
@@ -718,6 +739,7 @@ class Supervisor:
                         milestone=n,
                     )
 
+                    self._live_turn = None
                     self.log.event(
                         "turn",
                         milestone=n,
@@ -796,6 +818,7 @@ class Supervisor:
                     break
             finally:
                 self._conversation = None
+                self._live_turn = None
                 try:
                     conversation.close()
                 except Exception:

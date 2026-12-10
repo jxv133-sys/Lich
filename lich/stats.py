@@ -229,3 +229,35 @@ def _finish_run(r: dict) -> dict:
     r["paused_seconds"] = round(r["paused_seconds"], 1)
     r["done"] = [n for n in r["done"] if n is not None]
     return r
+
+
+def add_live(data: dict, live: dict | None) -> dict:
+    """Fold the turn in progress (Supervisor.live_turn) into computed stats, so
+    the Stats tab moves with every model response instead of once per turn."""
+    if not live:
+        return data
+    data["live"] = live
+    tokens = int(live.get("prompt_tokens") or 0) + int(live.get("completion_tokens") or 0)
+    seconds, actions = float(live.get("seconds") or 0), int(live.get("actions") or 0)
+    t = data["totals"]
+    t["actions"] += actions
+    t["seconds"] = round(t["seconds"] + seconds, 1)
+    t["agent_seconds"] = round(t["agent_seconds"] + seconds, 1)
+    if t.get("prompt_tokens") is not None or tokens:
+        t["prompt_tokens"] = (t.get("prompt_tokens") or 0) + int(live.get("prompt_tokens") or 0)
+        t["completion_tokens"] = (t.get("completion_tokens") or 0) + int(live.get("completion_tokens") or 0)
+    n = live.get("milestone")
+    if isinstance(n, int) and 1 <= n <= len(data["milestones"]):
+        m = data["milestones"][n - 1]
+        m["actions"] += actions
+        m["seconds"] += seconds
+        m["tokens"] += tokens
+    tools = Counter(dict(data["tools"]))
+    for name, count in (live.get("tools") or {}).items():
+        tools[name] += int(count or 0)
+    data["tools"] = tools.most_common(12)
+    if data["runs"] and not data["runs"][0].get("outcome"):
+        run = data["runs"][0]
+        run["seconds"] = round(run["seconds"] + seconds, 1)
+        run["tokens"] += tokens
+    return data
