@@ -151,7 +151,10 @@ Each milestone starts with a fresh conversation and a brief, so the agent
 doesn't spend its first steps exploring:
 
 - what the previous milestone changed and how its check ended;
-- a code map: every source file's functions, types and tests, one line each;
+- a code map: every source file's functions, types and tests, one line each
+  (Rust, Python, C/C++, Go, JavaScript/TypeScript);
+- for C/C++: which `#include <...>` headers the sandbox (and the Windows
+  cross-compiler) can't find, with the package to install;
 - the files this milestone most likely needs, in full (named in the
   instructions or check, or changed last milestone);
 - the agent's own notes in `AGENTS.md`.

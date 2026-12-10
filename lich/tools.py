@@ -212,9 +212,31 @@ class Tools:
             return ToolResult(f"error: the sandbox could not run the command: {res.infra}", -1, error=True)
         out = (res.output or "").rstrip()
         head = f"exit code {res.exit_code} ({res.seconds:.1f}s)"
+        if res.exit_code == 141 and "|" in command:
+            head += (" (141 = a command in the pipe was cut off because a later one, like head or grep -q, "
+                     "stopped reading: usually harmless; the output below is what you asked for)")
         return ToolResult(f"{head}\n{cut_middle(out, RUN_OUTPUT)}" if out else f"{head}, no output", res.exit_code)
 
-    def t_read_file(self, path: str, from_line: int = 1, to_line: int = 0) -> ToolResult:
+    def t_read_file(self, path: str, from_line: int = 1, to_line: int = 0, **other) -> ToolResult:
+        # Names other agents use for the same thing (offset/limit, start_line/end_line...).
+        for key in ("offset", "start_line", "line_start", "start", "line"):
+            if key in other:
+                from_line = other.pop(key)
+        for key in ("end_line", "line_end", "end"):
+            if key in other:
+                to_line = other.pop(key)
+        if "limit" in other or "lines" in other:
+            count = other.pop("limit", None) or other.pop("lines", None)
+            try:
+                to_line = max(1, int(from_line or 1)) + int(count) - 1
+            except (TypeError, ValueError):
+                pass
+        if other:
+            raise _ToolError(f"read_file takes path, from_line and to_line (not {', '.join(other)})")
+        try:
+            from_line, to_line = int(from_line or 1), int(to_line or 0)
+        except (TypeError, ValueError):
+            raise _ToolError("from_line and to_line are line numbers") from None
         target = self._path(path)
         if target.is_dir():
             return self._listing(target)
@@ -319,6 +341,14 @@ class Tools:
             if getattr(res, "infra", ""):
                 return ToolResult(f"error: the sandbox could not build: {res.infra}", -1, error=True)
             return ToolResult(rust_diagnostics(res.output or "", res.exit_code), res.exit_code)
+        make = next((f for f in ("Makefile", "makefile", "CMakeLists.txt") if (self.root / f).exists()), None)
+        if make:
+            cmd = ("make -k 2>&1" if make != "CMakeLists.txt"
+                   else "cmake -S . -B build >/dev/null 2>&1; cmake --build build -- -k 2>&1")
+            res = self.sandbox.run(cmd, self.max_timeout, keep=None)
+            if getattr(res, "infra", ""):
+                return ToolResult(f"error: the sandbox could not build: {res.infra}", -1, error=True)
+            return ToolResult(gcc_diagnostics(res.output or "", res.exit_code, cmd), res.exit_code)
         if any(self.root.glob("*.py")) or any(self.root.glob("*/*.py")) or (self.root / "pyproject.toml").exists():
             res = self.sandbox.run("python3 -m compileall -q -x '/(\\.[^/]+|venv|build|dist|target|node_modules)/' . 2>&1", self.max_timeout, keep=None)
             if getattr(res, "infra", ""):
@@ -342,6 +372,13 @@ class Tools:
         define = re.compile(rf"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|unsafe\s+|const\s+|extern\s+\"[^\"]*\"\s+)*"
                             rf"(?:fn|struct|enum|trait|type|const|static|mod|union|macro_rules!)\s+{word}\b"
                             rf"|^\s*(?:async\s+)?(?:def|class)\s+{word}\b"
+                            rf"|^(?:typedef\s+)?(?:struct|enum|union|class)\s+{word}\b"          # C/C++ types
+                            rf"|^\}}\s*{word}\s*;"                                              # } Name; after a typedef
+                            rf"|^#define\s+{word}\b"
+                            rf"|^(?!(?:return|if|else|for|while|switch|case)\b)[A-Za-z_][\w\s\*&:<>,]*?\b{word}\s*\("  # C functions
+                            rf"|^func\s+(?:\([^)]*\)\s*)?{word}\b|^type\s+{word}\b"          # Go
+                            rf"|^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?|class)\s+{word}\b"  # JS/TS
+                            rf"|^(?:export\s+)?(?:const|let|var)\s+{word}\s*="
                             rf"|^{word}\s*(?::[^=]*)?=(?!=)")  # Python module-level names
         impl = re.compile(rf"^\s*impl\b.*\b{word}\b")
         use = re.compile(rf"\b{word}\b")
@@ -438,7 +475,7 @@ class Tools:
         return ToolResult(f"{head}\n{cut_middle(out, RUN_OUTPUT)}" if out else f"{head}, no output", res.exit_code)
 
 
-SOURCE_SUFFIXES = {".rs", ".py"}
+from .brief import SOURCE_SUFFIXES  # noqa: E402  (the languages the code map knows)
 BASELINE_FILE_LIMIT = 2_000_000    # bigger files aren't kept (or diffed)
 BASELINE_TOTAL_LIMIT = 100_000_000
 
@@ -462,6 +499,47 @@ def take_baseline(root: Path) -> dict[str, bytes]:
             break
         out[rel.as_posix()] = data
     return out
+
+
+_GCC = re.compile(r"^(?P<where>[^\s:][^:]*:\d+(?::\d+)?): (?P<level>(?:fatal )?error|warning): (?P<msg>.*)$")
+_LINK = re.compile(r"(undefined reference to .*|cannot find -l\S+|multiple definition of .*)")
+
+
+def gcc_diagnostics(output: str, exit_code: int | None, cmd: str) -> str:
+    """gcc/clang/ld output -> each error once (with the compiler's note/hint lines), then warnings."""
+    errors, warnings, seen = [], [], set()
+    lines = output.splitlines()
+    for i, line in enumerate(lines):
+        m = _GCC.match(line.strip())
+        link = None if m else _LINK.search(line)
+        if not m and not link:
+            continue
+        if m:
+            level = "error" if "error" in m["level"] else "warning"
+            text = f"{m['where']}: {m['level']}: {m['msg']}"
+            key = (level, m["where"], m["msg"])
+        else:
+            level, text, key = "error", f"linker: {link.group(1)}", ("link", link.group(1), "")
+        if key in seen:
+            continue
+        seen.add(key)
+        for extra in lines[i + 1:i + 4]:  # "note: ..." / "hint" lines right after
+            if re.search(r": note: |^\s+\|\s+\^|did you mean", extra):
+                text += f"\n    {extra.strip()[:300]}"
+        (errors if level == "error" else warnings).append(text)
+    if not errors and not warnings:
+        if exit_code:
+            return f"`{cmd}` failed (exit {exit_code}) without compiler messages. Its output ends:\n" + cut_middle(output.strip(), RUN_OUTPUT // 2)
+        return "Builds cleanly: no errors, no warnings."
+    out = [f"{len(errors)} error{'s' if len(errors) != 1 else ''}, {len(warnings)} warning{'s' if len(warnings) != 1 else ''} (from `{cmd}`)."]
+    if errors:
+        out += ["", "Errors (fix the first one first; later ones are often caused by it):", *errors[:15]]
+    if warnings:
+        out += ["", "Warnings:", *warnings[:8 if errors else 20]]
+    if any("No such file or directory" in e and "#include" in e or ".h: No such file" in e for e in errors):
+        out += ["", "A header is missing: install the library's -dev package (apt-get install -y ...) and put that "
+                "command in .lich-setup.sh so a fresh sandbox has it too."]
+    return cut_middle("\n".join(out), RUN_OUTPUT * 2)
 
 
 def rust_diagnostics(output: str, exit_code: int | None) -> str:

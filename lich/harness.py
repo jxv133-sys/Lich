@@ -47,6 +47,11 @@ You work with tools, one small step at a time:
 - run_check: the check that decides whether this milestone is done.
 - finish: when the check passes. stuck: when several different approaches failed and you have no new idea.
 
+You are root in a throwaway sandbox: `apt-get install -y <package>` works. Anything installed outside the
+project folder is gone in a fresh sandbox, so also add that install command to `.lich-setup.sh` (it runs
+in every fresh sandbox). Don't explore the system to find out what's installed; try the build and read
+the error.
+
 Read error output to the end and fix the first real error. Do not repeat a command whose result you
 already have unless you changed something. Keep replies short; let the tools do the work."""
 

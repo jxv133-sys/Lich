@@ -21,18 +21,29 @@ from . import progress
 from .contract import Contract, Milestone
 
 CHARS_PER_TOKEN = 3.2
-SOURCE_SUFFIXES = {".rs", ".py"}
+SOURCE_SUFFIXES = {".rs", ".py", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".go", ".js", ".ts", ".mjs"}
+C_SUFFIXES = {".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh"}
+MANIFESTS = ("Cargo.toml", "pyproject.toml", "requirements.txt", "Makefile", "makefile", "CMakeLists.txt",
+             "meson.build", "go.mod", "package.json")
 MAP_SHARE = 0.3  # of the brief's budget; the rest is for whole files
 
 RUST_SIG = re.compile(
     r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+|const\s+|unsafe\s+)*"
     r"(fn|struct|enum|trait|impl|mod|type)\b[^;{]*")
 PY_SIG = re.compile(r"^\s*(?:async\s+)?(def|class)\s+.*?(?=:\s*(?:#.*)?$|$)")
+# C/C++: top-level functions (definitions and prototypes), types and function-like macros.
+C_SIG = re.compile(r"^(?:(?:typedef\s+)?(?:struct|enum|union|class)\s+\w+\s*(?:\{|:|$)"
+                   r"|#define\s+\w+\("
+                   r"|(?!(?:return|if|else|for|while|switch|case|do|goto)\b)[A-Za-z_][\w\s\*&:<>,]*?\b[A-Za-z_]\w*\s*\([^;{]*\)?\s*(?:const\s*)?[;{]?\s*$)")
+GO_SIG = re.compile(r"^(?:func|type)\s+[^{]*")
+JS_SIG = re.compile(r"^(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+\w+[^{]*|class\s+\w+[^{]*"
+                    r"|(?:const|let)\s+\w+\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>)")
 TEST_NAME = re.compile(r"\b(test_\w+|\w+_test)\b")
 
 
 def signatures(path: Path, text: str) -> list[str]:
-    rx = RUST_SIG if path.suffix == ".rs" else PY_SIG
+    rx = {".rs": RUST_SIG, ".py": PY_SIG, ".go": GO_SIG, ".js": JS_SIG, ".ts": JS_SIG, ".mjs": JS_SIG}.get(
+        path.suffix, C_SIG if path.suffix in C_SUFFIXES else PY_SIG)
     out = []
     for n, line in enumerate(text.splitlines(), 1):
         m = rx.match(line)
@@ -102,13 +113,19 @@ def relevant_files(root: Path, milestone: Milestone, prev: dict | None) -> list[
     def add(f):
         if f in files and f not in picked:
             picked.append(f)
+            p = Path(f)
+            if p.suffix in C_SUFFIXES:  # a C/C++ file comes with its header (or source), right after it
+                for other in files:
+                    q = Path(other)
+                    if q.stem == p.stem and q.suffix in C_SUFFIXES and other not in picked:
+                        picked.append(other)
 
     names: dict[str, int] = {}
     for f in files:
         names[Path(f).name] = names.get(Path(f).name, 0) + 1
     for f in files:  # named in the instructions or the check (by path, or by a file name only one file has)
         name = Path(f).name
-        if f in text or (len(name) > 4 and names[name] == 1 and
+        if f in text or (len(name) >= 4 and names[name] == 1 and
                          re.search(rf"(?<![\w./]){re.escape(name)}(?!\w|\.\w)", text)):
             add(f)
     tests = set(TEST_NAME.findall(milestone.check))  # cargo test test_add / pytest -k test_add
@@ -118,12 +135,13 @@ def relevant_files(root: Path, milestone: Milestone, prev: dict | None) -> list[
                 body = (root / f).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            if any(re.search(rf"\b(fn|def)\s+{re.escape(t)}\b", body) for t in tests):
+            if any(re.search(rf"(?m)\b(?:fn|def|func)\s+{re.escape(t)}\b|^[\w \t\*]*\b{re.escape(t)}\s*\([^;]*$", body)
+                   for t in tests):
                 add(f)
     for f in (prev or {}).get("changed", []):
-        if Path(f).suffix in SOURCE_SUFFIXES or Path(f).name in ("Cargo.toml", "pyproject.toml", "requirements.txt"):
+        if Path(f).suffix in SOURCE_SUFFIXES or Path(f).name in MANIFESTS:
             add(f)
-    for f in ("Cargo.toml", "pyproject.toml"):
+    for f in MANIFESTS:
         add(f)
     return picked
 
@@ -176,3 +194,69 @@ def build(root: Path, contract: Contract, milestone: Milestone, records: list[di
         parts.append("The files this milestone most likely needs, as they are now (no need to read_file them "
                      "again):\n\n" + body)
     return "\n\n".join(parts)
+
+
+# --- what the sandbox lacks -------------------------------------------------------
+
+INCLUDE = re.compile(r'^\s*#\s*include\s*<([\w./+-]+)>', re.MULTILINE)
+# A few common headers -> the Debian package that has them (a hint, not a rule).
+HEADER_PACKAGES = {
+    "jpeglib.h": "libjpeg-dev", "png.h": "libpng-dev", "zlib.h": "zlib1g-dev", "curl/curl.h": "libcurl4-openssl-dev",
+    "openssl/ssl.h": "libssl-dev", "sqlite3.h": "libsqlite3-dev", "ncurses.h": "libncurses-dev",
+    "curses.h": "libncurses-dev", "SDL2/SDL.h": "libsdl2-dev", "SDL.h": "libsdl2-dev", "GL/gl.h": "libgl-dev",
+    "X11/Xlib.h": "libx11-dev", "readline/readline.h": "libreadline-dev", "yaml.h": "libyaml-dev",
+    "uv.h": "libuv1-dev", "ffi.h": "libffi-dev", "lzma.h": "liblzma-dev", "bzlib.h": "libbz2-dev",
+    "tiffio.h": "libtiff-dev", "gif_lib.h": "libgif-dev", "webp/decode.h": "libwebp-dev",
+}
+
+
+def includes(root: Path, limit: int = 80) -> list[str]:
+    """System headers (#include <...>) the project's C/C++ files use."""
+    found: list[str] = []
+    for rel in _sources(root):
+        if Path(rel).suffix not in C_SUFFIXES:
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for h in INCLUDE.findall(text):
+            if h not in found:
+                found.append(h)
+                if len(found) >= limit:
+                    return found
+    return found
+
+
+def probe_script(headers: list[str], windows: bool) -> str:
+    """A shell script printing `missing linux <h>` / `missing windows <h>` for headers the compilers can't find."""
+    lines = []
+    for h in headers:
+        q = h.replace("'", "")
+        lines.append(f"printf '#include <{q}>\\n' | cc -E -x c - >/dev/null 2>&1 || echo 'missing linux {q}'")
+        if windows:
+            lines.append(f"command -v x86_64-w64-mingw32-gcc >/dev/null && {{ printf '#include <{q}>\\n' | "
+                         f"x86_64-w64-mingw32-gcc -E -x c - >/dev/null 2>&1 || echo 'missing windows {q}'; }}")
+    return "\n".join(lines) + "\ntrue"
+
+
+def missing_note(output: str) -> str:
+    """The probe's output as advice for the brief ("" when nothing is missing)."""
+    linux = [l.split(" ", 2)[2] for l in output.splitlines() if l.startswith("missing linux ")]
+    windows = [l.split(" ", 2)[2] for l in output.splitlines() if l.startswith("missing windows ")]
+    if not linux and not windows:
+        return ""
+    out = ["What this sandbox lacks (checked by Lich just now; don't spend steps re-checking):"]
+    if linux:
+        pkgs = sorted({HEADER_PACKAGES[h] for h in linux if h in HEADER_PACKAGES})
+        out.append(f"- Headers the code includes but Linux can't find: {', '.join(linux)}."
+                   + (f" Install with `apt-get install -y {' '.join(pkgs)}`" if pkgs else
+                      " Find the -dev package that has them and install it with apt-get")
+                   + ", and put that same command in .lich-setup.sh so a fresh sandbox has it too.")
+    if windows:
+        out.append(f"- Headers the Windows cross-compiler (x86_64-w64-mingw32-gcc) can't find: {', '.join(windows)}. "
+                   "Debian has no MinGW builds of most libraries, so apt won't help here. Either put the library's "
+                   "source in the project (e.g. a single-file library such as stb_image.h instead of libjpeg) so it "
+                   "compiles for both targets, or build the library from source with the cross-compiler in "
+                   ".lich-setup.sh. Decide once, then build.")
+    return "\n".join(out)

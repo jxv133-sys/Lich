@@ -275,9 +275,30 @@ class Supervisor:
         except Exception as exc:  # never block a milestone on it
             self.log.say(f"Couldn't build the milestone brief ({type(exc).__name__}: {exc}); starting without it.")
             return ""
+        lacks = self._sandbox_lacks(milestone)
+        if lacks:
+            text = (text + "\n\n" + lacks).strip()
         if text:
-            self.log.event("brief", milestone=self.contract.index_of(milestone), chars=len(text))
+            self.log.event("brief", milestone=self.contract.index_of(milestone), chars=len(text), lacks=bool(lacks))
         return text
+
+    def _sandbox_lacks(self, milestone: Milestone) -> str:
+        """C/C++: system headers the code includes that the sandbox's compilers can't find."""
+        from . import brief
+        from .winpc import split_check
+
+        sandbox = getattr(self, "sandbox", None)
+        if sandbox is None:
+            return ""
+        try:
+            headers = brief.includes(self.project_dir)
+            if not headers:
+                return ""
+            windows = split_check(milestone.check)[1] is not None or "mingw" in milestone.check or "windows" in milestone.check.lower()
+            res = sandbox.run(brief.probe_script(headers, windows), 120, keep=None)
+            return brief.missing_note(res.output or "")
+        except Exception:
+            return ""
 
     def _prepare(self, sandbox: Sandbox) -> None:
         """Verify the project folder is mounted, then run setup: the contract's

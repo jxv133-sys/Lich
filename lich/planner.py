@@ -70,6 +70,10 @@ WINDOWS_RULES = """- A real Windows PC is available for checks. Where it matters
   `cargo build --target x86_64-pc-windows-gnu && windows: target\\x86_64-pc-windows-gnu\\debug\\todo.exe --version`
   Use it only where running on Windows matters (usually one or two milestones, and the last);
   all other checks stay in the sandbox.
+- C/C++ built for Windows: the cross-compiler (x86_64-w64-mingw32-gcc) has no third-party
+  libraries, and apt has none for it. Plan libraries that live in the project as source
+  (e.g. single-file stb_image.h instead of libjpeg), or a milestone that builds the library
+  for Windows first.
 """
 
 
