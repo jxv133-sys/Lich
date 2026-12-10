@@ -1,17 +1,57 @@
-# Lich
+<p align="center">
+  <img src="docs/img/lich.gif" width="132" alt="Lich logo: a skull whose eyes are a terminal prompt and a blinking cursor">
+</p>
 
-A coding agent for your local Ollama model that you can leave running
-overnight. Lich splits the goal into milestones, lets the agent work on each
-one, and decides "done" with **real commands** (`cargo test`, `pytest`, ...),
-never with the model's word.
+<h1 align="center">Lich</h1>
 
-Built for Rust and Python projects and for small local models: the agent has
-8 tools, a small context, and no dependencies beyond Python itself.
+<p align="center">
+  <b>A coding agent for your own Ollama model that you can leave running overnight.</b><br>
+  It plans the work as milestones, works through them in a sandbox, and only calls one done when a real command proves it.
+</p>
+
+<p align="center">
+  <img alt="Python 3.12+" src="https://img.shields.io/badge/python-3.12%2B-3776AB?logo=python&logoColor=white">
+  <img alt="Runs on Ollama" src="https://img.shields.io/badge/runs%20on-Ollama-000000?logo=ollama&logoColor=white">
+  <img alt="No dependencies" src="https://img.shields.io/badge/dependencies-none-52c98f">
+  <img alt="Linux and Windows" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-1d7a4f">
+  <img alt="Local only" src="https://img.shields.io/badge/cloud-none-1d7a4f">
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#settings">Settings</a> ·
+  <a href="#faq">FAQ</a>
+</p>
+
+<p align="center">
+  <img src="docs/img/stats.png" alt="Lich's web UI: a project's plan on the left, its stats on the right" width="900">
+</p>
+
+## Why Lich
+
+Local models can write real code, but left alone they wander: they claim
+they're done when they aren't, loop on the same error, skip the tests, or stop to
+ask "should I continue?". Lich is the supervisor that keeps them on track.
+
+- **"Done" is decided by a command, never by the model.** Every milestone has
+  a check (`cargo test add`, `pytest tests/test_add.py`, ...). It passes or the
+  agent keeps working, and a check that ran zero tests, or skipped them, doesn't count.
+- **Built for small models on your own hardware.** It needs one GPU and one
+  Ollama, no API keys and no cloud. The agent has a small, sharp toolset and a fresh
+  conversation per milestone, briefed with a code map and the files it needs.
+- **Leave it running.** Lich nudges, restarts and diagnoses on its own. When it
+  needs you, it asks once; if you're asleep, it works the problem out or moves on.
+- **Shares your PC.** Start a game and Lich pauses and frees the VRAM. Stop
+  playing and it carries on.
+- **Tests on real Windows.** It builds `.exe` files in a Linux sandbox and runs
+  them on your Windows PC as a locked-down user.
 
 ## Quick start
 
-The usual setup: Lich and the agent's sandbox on a **Linux server**, Ollama on
-your **Windows gaming PC**, which also runs real Windows tests and tells Lich
+The usual setup is Lich and the agent's sandbox on a **Linux server**, and
+Ollama on your **Windows PC**. The PC also runs Windows tests and tells Lich
 when you're using it.
 
 **1. Linux server** (Docker):
@@ -21,11 +61,10 @@ git clone https://github.com/jxv133-sys/Lich && cd Lich
 docker compose up --build -d
 ```
 
-Open `http://<server>:8765`; on the settings page set `ollama_url` and `model`.
-Code ends up in `./projects/<name>`.
+Open `http://<server>:8765`, and on the settings page (sliders icon) set
+`ollama_url` and `model`. Projects are saved in `./projects/<name>`.
 
-**2. Windows PC** (Python 3.12+). Install Lich, then set it up once in a
-PowerShell opened **as administrator**:
+**2. Windows PC** (optional, Python 3.12+). In a PowerShell opened **as administrator**:
 
 ```powershell
 git clone https://github.com/jxv133-sys/Lich; cd Lich
@@ -33,32 +72,84 @@ py -m pip install -e .
 lich pc --setup
 ```
 
-It creates a hidden standard user `lich-test` that Windows tests run as, a
-folder for them (`C:\lich-runs`), a firewall rule for your LAN only, and prints
-a token. Put the PC's address (`http://<pc>:8766`) and that token in Lich's
-settings page under **Windows PC**. Then, in a normal PowerShell, keep this
-running:
+This creates a hidden standard user `lich-test` for Windows tests, a folder for
+them (`C:\lich-runs`) and a LAN-only firewall rule, then prints a token. Put
+`http://<pc>:8766` and that token in Lich's settings under **Windows PC**.
+Then keep this running in a normal PowerShell:
 
 ```powershell
 lich pc
 ```
 
-Both parts are optional: without the PC, Lich still works, just without
-Windows tests or pausing.
+Without the PC, Lich still works; it just can't run Windows tests or pause for you.
 
-## How a project goes
+## How it works
 
-1. **Idea → goal.** Describe it roughly; the assistant asks a few questions
-   and drafts the goal. (Or use the *Ideas* chat to brainstorm first.)
-2. **Plan.** Your model drafts milestones, each with a **check command** that
-   defines done. Review and edit them; the check is what matters.
-3. **Run.** Each milestone gets a fresh conversation. Watch it live: the
-   agent's reply as it's written, its commands, files changed, check results.
-4. **Final review.** Every check runs again, plus the full test suite the way a
-   fresh machine would, plus one end-to-end test per requirement in the goal.
-   Failures become new milestones (up to `review_rounds` times).
+```mermaid
+flowchart LR
+    A[Your idea] --> B[Goal<br>the assistant asks a few questions]
+    B --> C[Plan<br>milestones, each with a check]
+    C --> D{Agent works<br>on a milestone}
+    D --> E[Run the check]
+    E -- passes --> F[Next milestone]
+    E -- fails --> G[Lich decides:<br>nudge · restart · consult · ask you]
+    G --> D
+    F --> D
+    F -- all done --> H[Final review<br>every check, the full test suite,<br>one test per requirement]
+```
+
+1. **Idea → goal.** Describe it roughly; the assistant asks what it needs to
+   know and drafts a goal precise enough to test. (Or brainstorm in the *Ideas* chat first.)
+2. **Plan.** Your model drafts small milestones, one task each, each with a
+   **check command** that defines done. Review and edit them; the check is what matters.
+3. **Run.** Each milestone gets a fresh conversation and a brief. You can watch
+   live: the reply as it's written, every command, every file changed, every check result.
+4. **Final review.** Every check runs again in a fresh sandbox, plus the whole
+   test suite, plus one end-to-end test per requirement of the goal. Anything
+   that fails becomes a new milestone.
 5. **Test it yourself.** Found a bug? *Found a problem while testing?* turns
    your description and logs into a fix milestone with a regression test.
+
+## Features
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**Supervision**
+- Checks decide "done"; a test guard rejects passes that skipped or deleted tests
+- Nudges, fresh restarts and loop detection
+- Asks you once, with the evidence; [answers itself](#what-lich-does-when-the-agent) if you're away
+- A [consultant](#the-consultant): a bigger model for planning and stuck milestones
+- Milestones with two tasks in them get split
+
+**The agent**
+- [13 tools](#the-agent), including compiler errors, symbol lookup, diff/revert and running on Windows
+- Briefed at every milestone: code map, handoff, likely files, missing libraries
+- Rust, Python, C/C++, Go, JS/TS
+- Sandboxed in Docker or a locked-down WSL distro
+
+</td>
+<td width="50%" valign="top">
+
+**Your PC**
+- [Pauses for games](#sharing-the-pc) and frees the VRAM
+- Keeps the PC awake while it works, screen off
+- [Real Windows tests](#windows-tests) as a separate, unprivileged user
+
+**The web UI**
+- Live chat, activity feed, project files, stats
+- Per-run and per-milestone stats, turn timeline
+- Works on a phone
+- [Anonymous stats](#sharing-stats-to-improve-lich) to share, with nothing from your project in them
+
+</td>
+</tr>
+</table>
+
+<p align="center">
+  <img src="docs/img/phone.png" alt="Lich on a phone: the plan tab" width="260">
+</p>
 
 ## What Lich does when the agent...
 
@@ -268,5 +359,44 @@ pip install -e '.[dev]'
 pytest        # no Ollama, Docker or WSL needed
 ```
 
-Projects and settings from the OpenHands-based version are picked up as they
-are (`.supervisor/`, `.openhands/setup.sh`, `supervisor.toml`).
+Lich is plain Python with no dependencies outside the standard library; the
+web UI is a single HTML file. Projects and settings from the earlier
+OpenHands-based version still load as they are (`.supervisor/`,
+`.openhands/setup.sh`, `supervisor.toml`).
+
+## FAQ
+
+<details>
+<summary><b>Which model should I use?</b></summary>
+
+One with tool calling (Stats → Model shows its capabilities) and a context
+window comfortably above `max_input_tokens`; the best one is the largest
+coder model that fits in your VRAM. A bigger mixture-of-experts model makes a good
+[consultant](#the-consultant), even when it spills into RAM.
+</details>
+
+<details>
+<summary><b>Does my code leave my machine?</b></summary>
+
+No. Everything runs against your own Ollama. The only network calls are to
+Ollama, to your Windows PC if you set one up, and to package registries when
+the agent installs dependencies in the sandbox. The *Ideas* chat may fetch
+public web pages, and you can turn that off with `chat_web`.
+</details>
+
+<details>
+<summary><b>Will it slow down my games?</b></summary>
+
+When a game starts using the GPU, Lich pauses and unloads the model, usually
+within seconds. It carries on once the PC has been free for 2 minutes. Run
+`lich pc --check` to see what it measures.
+</details>
+
+<details>
+<summary><b>A milestone is taking forever. What can I do?</b></summary>
+
+Set a [consultant](#the-consultant). After 30 minutes without a pass it takes a
+fresh look and gives the agent new guidance. You can also answer the help card
+with a hint, skip the milestone, or edit its check: a check that can't pass is
+the most common cause.
+</details>
