@@ -366,9 +366,10 @@ Reply with JSON only."""
 
 
 def assist_goal(idea: str, answers: list[dict], current_goal: str, ollama_url: str, model: str,
-                timeout: float = 900) -> dict:
+                timeout: float = 900, on_progress=None) -> dict:
     """One round of shaping the goal: an updated draft plus clarifying questions.
-    `answers` is every question asked so far with the user's answer ("" = skipped)."""
+    `answers` is every question asked so far with the user's answer ("" = skipped).
+    `on_progress`: see _stream_json (streams the call; without it, one plain request)."""
     parts = []
     if answers:
         lines = []
@@ -379,7 +380,8 @@ def assist_goal(idea: str, answers: list[dict], current_goal: str, ollama_url: s
     if current_goal.strip():
         parts.append("The current goal draft (the user may have edited it; keep their edits):\n" + current_goal.strip())
     prompt = GOAL_PROMPT.format(idea=idea.strip(), history="\n\n".join(parts) + ("\n\n" if parts else ""))
-    response = _post_json(
+    post = (lambda url, payload, timeout: _stream_json(url, payload, timeout, on_progress)) if on_progress else _post_json
+    response = post(
         ollama_url.rstrip("/") + "/api/chat",
         {
             "model": model,

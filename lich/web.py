@@ -372,6 +372,48 @@ class App:
         except Exception as exc:
             raise ApiError(HTTPStatus.BAD_GATEWAY, f"the assistant failed: {exc}") from exc
 
+    def assist_goal_stream(self, data: dict):
+        """assist_goal, streamed: progress events while the model writes, then
+        {"type": "result", ...} (or "error"). Closing the stream stops the model."""
+        from .planner import assist_goal
+
+        idea = str(data.get("idea", "")).strip()
+        if not idea:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "describe what you want to build first")
+        answers = [a for a in (data.get("answers") or []) if isinstance(a, dict)][:40]
+        events: queue.Queue = queue.Queue()
+        stop = threading.Event()
+
+        def progress(p: dict) -> None:
+            if stop.is_set():
+                raise _Cancelled()
+            events.put({"type": "progress", **p})
+
+        def work() -> None:
+            try:
+                out = assist_goal(idea, answers, str(data.get("goal", "")), self.settings.ollama_url,
+                                  self.settings.model, timeout=self.settings.llm_timeout, on_progress=progress)
+                events.put({"type": "result", "result": out})
+            except _Cancelled:
+                events.put(None)
+            except Exception as exc:
+                events.put({"type": "error", "text": f"the assistant failed: {exc}"})
+
+        def stream():
+            threading.Thread(target=work, name="goal-assist", daemon=True).start()
+            try:
+                while True:
+                    ev = events.get()
+                    if ev is None:
+                        return
+                    yield ev
+                    if ev["type"] in ("result", "error"):
+                        return
+            finally:
+                stop.set()  # the page went away: the next progress call stops the model
+
+        return stream()
+
     def draft_milestone(self, name: str, data: dict) -> dict:
         """Ask the model for one new milestone (with a check command) from a
         plain description. Nothing is saved: the page adds it to the plan for
@@ -826,7 +868,10 @@ def make_handler(app: App, token: str | None):
                         return self._stream(app.ideas_stream(route[1], str(self._body().get("text", ""))))
                     raise ApiError(HTTPStatus.NOT_FOUND, "not found")
                 if method == "POST" and route == ["goal", "assist"]:
-                    return self._json(HTTPStatus.OK, app.assist_goal(self._body()))
+                    body = self._body()
+                    if body.get("stream"):
+                        return self._stream(app.assist_goal_stream(body))
+                    return self._json(HTTPStatus.OK, app.assist_goal(body))
                 if method == "POST" and route == ["projects"]:
                     body = self._body()
                     return self._json(HTTPStatus.CREATED, app.create(str(body.get("name", "")), str(body.get("goal", ""))))
