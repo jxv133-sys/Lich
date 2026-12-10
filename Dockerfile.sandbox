@@ -20,7 +20,8 @@ RUN apt-get update \
 # Rust lives in /usr/local/cargo; a login shell (how every command runs)
 # must still find it.
 RUN printf 'export PATH=/usr/local/cargo/bin:$PATH\nexport CARGO_HOME=/usr/local/cargo RUSTUP_HOME=/usr/local/rustup\n' \
-    > /etc/profile.d/rust.sh
+    > /etc/profile.d/rust.sh \
+    && mkdir -p /root/.cargo && cp /etc/profile.d/rust.sh /root/.cargo/env  # for `source ~/.cargo/env` habits
 
 WORKDIR /workspace/project
 CMD ["sleep", "infinity"]

@@ -92,9 +92,11 @@ Break the goal below into 3 to 8 small, sequential milestones. Each milestone mu
 - have a "check": ONE shell command, run from the project root, that exits with code 0
   only when the milestone is truly done.
 {check_rules}{logging_rules}Put setting up logging in the first milestone, and make the last milestone write README.md.
-Also list "setup": shell commands that install the language toolchain the project
-needs, written so they are safe to run again (e.g. for Rust:
-`command -v cargo || (curl -sSf https://sh.rustup.rs | sh -s -- -y)`). Empty list if none needed.
+The sandbox already has Rust (cargo, clippy, rustfmt, the x86_64-pc-windows-gnu target and
+its mingw linker) and Python 3 with pip and venv, all on PATH. Don't install or source them
+(no rustup, no `source $HOME/.cargo/env`).
+Also list "setup": shell commands for anything else the project needs outside its folder
+(e.g. a system package), written so they are safe to run again. Usually an empty list.
 Instructions should say WHAT to build, concretely, in 1-4 sentences. No code.
 
 Goal:
