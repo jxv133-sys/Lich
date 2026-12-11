@@ -192,6 +192,10 @@ def project_report(root: Path, contract: Contract, records: list[dict]) -> dict:
                      "median_seconds": _median([r.get("seconds") for r in consults if r.get("seconds") is not None])},
         "auto_resolves": dict(Counter(str(r.get("outcome")) if r.get("outcome") in ("guidance", "skip", "give_up", "fallback")
                                       else "other" for r in auto)),
+        # after each consult / diagnosis / hint: did the milestone then pass without more help?
+        "help_outcomes": st.get("help", {}),
+        # every planning, review, rescue, slow-milestone... call: how many went to the consultant
+        "model_calls": {(k if k in consult.TASKS else "other"): v for k, v in st.get("model_calls", {}).items()},
         "briefs": len([r for r in records if r.get("kind") == "brief"]),
         "sandbox_problems": len([r for r in records if r.get("kind") == "infra_error"]),
     }

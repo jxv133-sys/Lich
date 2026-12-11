@@ -2185,9 +2185,32 @@ function renderStats() {
       section("How turns ended", "", hbars(st.ends.map(([e, n]) => [{ finished: "agent said finished", message: "agent replied / stopped", iter_cap: "hit action cap", stuck: "stuck (looping)", error: "error" }[e] || e, n]))),
       section("Tools the agent used", "calls", hbars(st.tools, fmtN)),
       section("Most-changed files", "turns that changed it", filesList)),
-    el("div", { id: "model-sec" }), shareSection());
+    helpSection(st), el("div", { id: "model-sec" }), shareSection());
   renderTimeline(); renderModel();
   statsIntro(box);
+}
+// Did help help? After each consult, diagnosis or hint: did the milestone then pass
+// without more help? Plus every planning/review/rescue call and who answered it.
+function helpSection(st) {
+  const names = { consultant: "Consultant's fresh look", diagnosis: "Automatic diagnosis", hint: "Your hints" };
+  const h = st.help || {}, calls = st.model_calls || {};
+  const rows = Object.entries(h).map(([k, v]) => el("tr", {},
+    el("td", { text: names[k] || k }), el("td", { text: String(v.count) }),
+    el("td", { text: `${v.then_passed}/${v.count}` + (v.count ? ` (${Math.round(100 * v.then_passed / v.count)}%)` : "") }),
+    el("td", { text: v.median_turns_to_pass == null ? "—" : `${v.median_turns_to_pass} turns · ${fmtT(60 * v.median_minutes_to_pass)}` }),
+    el("td", { text: [v.needed_more_help ? `${v.needed_more_help} needed more` : "", v.skipped ? `${v.skipped} skipped` : "", v.still_open ? `${v.still_open} open` : ""].filter(Boolean).join(" · ") || "—" })));
+  const jobs = { plan: "Planning", review: "Final review", rescue: "Help requests", stuck: "Slow milestones", goal: "Goal assist", draft: "Milestone drafts", ideas: "Ideas chat" };
+  const callRows = Object.entries(calls).map(([k, v]) => el("tr", {},
+    el("td", { text: jobs[k] || k }), el("td", { text: String(v.count) }),
+    el("td", { text: `${v.consultant}/${v.count}` + (v.fell_back ? ` · ${v.fell_back} fell back` : "") }),
+    el("td", { text: v.median_seconds == null ? "—" : fmtT(v.median_seconds) })));
+  if (!rows.length && !callRows.length) return null;
+  const head = (...c) => el("tr", {}, ...c.map(x => el("th", { text: x })));
+  return el("div", { class: "grid2" },
+    rows.length ? section("Did help help?", "then passed without more help", el("div", { style: "overflow-x:auto" },
+      el("table", { class: "mt" }, el("thead", {}, head("Help", "Times", "Then passed", "Until the pass", "Otherwise")), el("tbody", {}, ...rows)))) : null,
+    callRows.length ? section("Consultant calls", "by job", el("div", { style: "overflow-x:auto" },
+      el("table", { class: "mt" }, el("thead", {}, head("Job", "Calls", "By the consultant", "Median time")), el("tbody", {}, ...callRows)))) : null);
 }
 // Anonymous statistics to paste into a chat about improving Lich (report.py):
 // numbers and Lich's own labels only, never names, goals, code, files or output.

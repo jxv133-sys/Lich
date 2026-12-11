@@ -442,7 +442,8 @@ class App:
             tree = file_tree(path)
             out, _who, _secs = consult.ask(self.settings, lambda url, model, timeout: draft_milestone(
                 contract, description, tree, url, model, title=title, instructions=instructions,
-                timeout=timeout, report=report, logs=logs, windows=bool(self.settings.windows_pc)), task="draft")
+                timeout=timeout, report=report, logs=logs, windows=bool(self.settings.windows_pc)), task="draft",
+                record=lambda e: RunLog(path, echo=False).event("model_call", **e))
             return out
         except Exception as exc:
             raise ApiError(HTTPStatus.BAD_GATEWAY, f"drafting failed: {exc}") from exc
@@ -670,8 +671,10 @@ class App:
 
         try:
             windows = bool(self.settings.windows_pc)
+            calls: list[dict] = []
             contract, _who, _secs = consult.ask(self.settings, lambda url, model, timeout: plan(
-                goal, url, model, timeout=timeout, windows=windows, on_progress=progress), task="plan")
+                goal, url, model, timeout=timeout, windows=windows, on_progress=progress), task="plan",
+                record=calls.append)
         except Exception as exc:
             if self._planning.get(name) is not token:
                 raise ApiError(HTTPStatus.CONFLICT, "planning was cancelled") from exc
@@ -691,6 +694,12 @@ class App:
             raise ApiError(HTTPStatus.CONFLICT, f"project {name!r} was created while planning")
         path.mkdir(parents=True, exist_ok=True)
         contract.save(path)
+        try:
+            log = RunLog(path, echo=False)
+            for entry in calls:
+                log.event("model_call", **entry)
+        except Exception:
+            pass  # stats only
         self.bus.publish({"kind": "contract", "project": name})
         return self.project(name)
 

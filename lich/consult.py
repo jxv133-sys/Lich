@@ -45,16 +45,40 @@ def pick(settings, task: str) -> tuple[str, str, int]:
 
 
 def ask(settings, fn: Callable[[str, str, int], T], log: Callable[[str], None] | None = None,
-        task: str | None = None) -> tuple[T, str, float]:
+        task: str | None = None, record: Callable[[dict], None] | None = None) -> tuple[T, str, float]:
     """fn(url, model, timeout) with the consultant (when it's on for `task`),
-    falling back to the main model. Returns (result, the model that answered, seconds)."""
+    falling back to the main model. Returns (result, the model that answered, seconds).
+    `record` gets one dict per call: task, consultant (bool), model, seconds, ok,
+    fell_back (the consultant failed and the main model answered)."""
+    def note(**entry):
+        if record:
+            try:
+                record({"task": task or "other", **entry})
+            except Exception:
+                pass
+
     who = consultant(settings, task)
+    fell_back = False
     if who is not None:
         started = time.monotonic()
         try:
-            return fn(*who), who[1], time.monotonic() - started
+            out = fn(*who)
         except Exception as exc:
+            note(consultant=True, model=who[1], seconds=round(time.monotonic() - started), ok=False)
+            fell_back = True
             if log:
                 log(f"The consultant {who[1]} failed ({type(exc).__name__}: {str(exc)[:200]}); asking {settings.model} instead.")
+        else:
+            secs = time.monotonic() - started
+            note(consultant=True, model=who[1], seconds=round(secs), ok=True)
+            return out, who[1], secs
     started = time.monotonic()
-    return fn(settings.ollama_url, settings.model, settings.llm_timeout), settings.model, time.monotonic() - started
+    try:
+        out = fn(settings.ollama_url, settings.model, settings.llm_timeout)
+    except Exception:
+        note(consultant=False, model=settings.model, seconds=round(time.monotonic() - started), ok=False,
+             fell_back=fell_back)
+        raise
+    secs = time.monotonic() - started
+    note(consultant=False, model=settings.model, seconds=round(secs), ok=True, fell_back=fell_back)
+    return out, settings.model, secs

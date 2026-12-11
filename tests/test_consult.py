@@ -68,3 +68,20 @@ def test_tasks_can_be_switched_off():
         assert isinstance(getattr(Settings(), key), bool)
     # no consultant at all: everything goes to the main model
     assert consult.pick(Settings(model="small"), "plan")[1] == "small"
+
+
+def test_every_call_is_recorded():
+    from lich import consult
+    from lich.config import Settings
+
+    s = Settings(model="small", consult_model="big")
+    seen = []
+
+    def fn(url, model, timeout):
+        if model == "big":
+            raise RuntimeError("out of memory")
+        return "ok"
+
+    consult.ask(s, fn, task="review", record=seen.append)
+    assert [(e["model"], e["ok"], e.get("fell_back", False)) for e in seen] == [("big", False, False), ("small", True, True)]
+    assert all(e["task"] == "review" for e in seen)

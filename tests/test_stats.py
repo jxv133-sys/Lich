@@ -92,3 +92,31 @@ def test_live_turn_folds_into_stats():
     assert dict(out["tools"]) == {"bash": 4, "read_file": 1}
     assert out["runs"][0]["tokens"] == 180
     assert stats.add_live({"x": 1}, None) == {"x": 1}
+
+
+def test_help_outcomes_and_model_calls():
+    from lich.contract import Contract, Milestone
+    from lich import stats
+
+    c = Contract(goal="g", milestones=[Milestone(title="A", instructions="", check="true"),
+                                       Milestone(title="B", instructions="", check="true")])
+    recs = [
+        {"kind": "consult", "n": 1, "ts": "2026-01-01T00:00:00"},
+        {"kind": "turn", "milestone": 1, "decision": "nudge", "duration": 60},
+        {"kind": "turn", "milestone": 1, "decision": "done", "duration": 120},
+        {"kind": "consult", "n": 2},
+        {"kind": "escalate", "title": "B"},
+        {"kind": "auto_resolve", "title": "B", "outcome": "guidance"},
+        {"kind": "guidance", "title": "B", "note": "x"},
+        {"kind": "turn", "milestone": 2, "decision": "restart", "duration": 30},
+        {"kind": "model_call", "task": "plan", "consultant": True, "ok": True, "seconds": 100},
+        {"kind": "model_call", "task": "rescue", "consultant": False, "ok": True, "fell_back": True, "seconds": 20},
+    ]
+    items = stats.help_outcomes(c, recs)
+    assert [(i["kind"], i["milestone"], i["result"]) for i in items] == [
+        ("consultant", 1, "passed"), ("consultant", 2, "more help"), ("diagnosis", 2, "open")]
+    assert items[0]["turns"] == 2 and items[0]["minutes"] == 3.0
+    s = stats.help_summary(items)
+    assert s["consultant"]["count"] == 2 and s["consultant"]["then_passed"] == 1
+    calls = stats.model_calls(recs)
+    assert calls["plan"]["consultant"] == 1 and calls["rescue"]["fell_back"] == 1

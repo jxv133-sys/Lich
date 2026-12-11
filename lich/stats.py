@@ -212,6 +212,8 @@ def compute(contract: Contract, records: list[dict]) -> dict:
         "turns": turns[-TIMELINE_LIMIT:],
         "turns_omitted": max(0, len(turns) - TIMELINE_LIMIT),
         "runs": [_finish_run(r) for r in runs if r["turns"] or r["outcome"]][-RUNS_LIMIT:][::-1],
+        "help": help_summary(help_outcomes(contract, records)),
+        "model_calls": model_calls(records),
     }
 
 
@@ -261,3 +263,105 @@ def add_live(data: dict, live: dict | None) -> dict:
         run["seconds"] = round(run["seconds"] + seconds, 1)
         run["tokens"] += tokens
     return data
+
+
+HELP_KINDS = ("consultant", "diagnosis", "hint")
+
+
+def help_outcomes(contract: Contract, records: list[dict]) -> list[dict]:
+    """What happened after each bit of help a milestone got:
+      consultant  the time-based fresh look (kind "consult")
+      diagnosis   a help request nobody answered, diagnosed automatically
+      hint        your own hint
+    result: "passed" (passed with no more help), "more help" (needed another
+    consult, diagnosis, hint or escalation first), "skipped", or "open"; with the
+    turns and working minutes until then."""
+    n_of = {m.title: i for i, m in enumerate(contract.milestones, 1)}
+    open_: dict[int, dict] = {}
+    out: list[dict] = []
+    auto_titles: set = set()
+
+    def close(n, result):
+        item = open_.pop(n, None)
+        if item:
+            item["result"] = result
+            item["minutes"] = round(item.pop("_seconds") / 60, 1)
+            out.append(item)
+
+    def start(kind, n):
+        if not isinstance(n, int):
+            return
+        close(n, "more help")
+        open_[n] = {"kind": kind, "milestone": n, "turns": 0, "_seconds": 0.0}
+
+    for rec in records:
+        kind = rec.get("kind")
+        if kind == "consult" and not rec.get("error"):
+            start("consultant", rec.get("n"))
+        elif kind == "auto_resolve" and rec.get("outcome") == "guidance":
+            auto_titles.add(rec.get("title"))
+        elif kind == "guidance":
+            title = rec.get("title")
+            start("diagnosis" if title in auto_titles else "hint", n_of.get(title))
+            auto_titles.discard(title)
+        elif kind == "escalate":
+            close(n_of.get(rec.get("title")), "more help")
+        elif kind == "skip":
+            close(n_of.get(rec.get("title")), "skipped")
+        elif kind == "turn":
+            n = rec.get("milestone")
+            item = open_.get(n)
+            if item is None:
+                continue
+            item["turns"] += 1
+            item["_seconds"] += float(rec.get("duration") or 0) + float(rec.get("check_seconds") or 0)
+            if rec.get("decision") == "done":
+                close(n, "passed")
+    for n in list(open_):
+        close(n, "open")
+    return out
+
+
+def help_summary(items: list[dict]) -> dict:
+    """Per kind: how often it came, and how often the milestone then passed
+    without any more help (with the median turns and minutes to that pass)."""
+    out = {}
+    for kind in HELP_KINDS:
+        rows = [i for i in items if i["kind"] == kind]
+        if not rows:
+            continue
+        passed = [i for i in rows if i["result"] == "passed"]
+        out[kind] = {
+            "count": len(rows),
+            "then_passed": len(passed),
+            "needed_more_help": sum(i["result"] == "more help" for i in rows),
+            "skipped": sum(i["result"] == "skipped" for i in rows),
+            "still_open": sum(i["result"] == "open" for i in rows),
+            "median_turns_to_pass": _median([i["turns"] for i in passed]),
+            "median_minutes_to_pass": _median([i["minutes"] for i in passed]),
+        }
+    return out
+
+
+def _median(values):
+    values = sorted(v for v in values if v is not None)
+    if not values:
+        return None
+    mid = len(values) // 2
+    return values[mid] if len(values) % 2 else round((values[mid - 1] + values[mid]) / 2, 1)
+
+
+def model_calls(records: list[dict]) -> dict:
+    """Planning, review, rescue... calls by job: how many, how many went to the
+    consultant, how many fell back to the main model, median seconds."""
+    by: dict[str, list[dict]] = {}
+    for r in records:
+        if r.get("kind") == "model_call":
+            by.setdefault(r.get("task") or "other", []).append(r)
+    return {task: {
+        "count": len(rows),
+        "consultant": sum(bool(r.get("consultant")) and bool(r.get("ok")) for r in rows),
+        "fell_back": sum(bool(r.get("fell_back")) for r in rows),
+        "failed": sum(not r.get("ok") for r in rows),
+        "median_seconds": _median([r.get("seconds") for r in rows if r.get("ok")]),
+    } for task, rows in sorted(by.items())}
