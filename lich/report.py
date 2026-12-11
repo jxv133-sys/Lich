@@ -73,6 +73,28 @@ def check_kind(check: str) -> str:
         kinds.append("pytest")
     if re.search(r"(^|&&\s*)windows:", c):
         kinds.append("windows")
+    if re.search(r"\bpython3?\s+-m\s+unittest\b", c):
+        kinds.append("unittest")
+    if re.search(r"\bgo\s+(test|vet)\b", c):
+        kinds.append("go test")
+    elif re.search(r"\bgo\s+build\b", c):
+        kinds.append("go build")
+    if re.search(r"\b(npm|pnpm|yarn)\s+(run\s+)?test\b|\b(jest|vitest)\b", c):
+        kinds.append("js test")
+    if re.search(r"\bctest\b", c):
+        kinds.append("ctest")
+    if re.search(r"\bcmake\b", c):
+        kinds.append("cmake")
+    if re.search(r"(^|[;&|(]\s*)make\b", c):
+        kinds.append("make")
+    if re.search(r"\b(gcc|g\+\+|clang\+?\+?|cc)\s", c):
+        kinds.append("compiler")
+    if re.search(r"(^|[;&|(]\s*)(\./|bash\s+|sh\s+)[\w./-]+\.sh\b", c):
+        kinds.append("shell script")
+    if re.search(r"(^|[;&|(]\s*)\./[\w./-]+", c) and "shell script" not in kinds:
+        kinds.append("runs a program")
+    if re.search(r"\b(grep|test\s+-[efsdx]|\[\s+-[efsdx])\b", c):
+        kinds.append("file/text check")
     if not kinds:
         kinds.append("other")
     if len(re.findall(r"\b(?:cargo\s+test|pytest)\b", c)) >= 2:
@@ -86,7 +108,30 @@ def language(root: Path) -> str:
         return "rust"
     if (root / "pyproject.toml").exists() or (root / "requirements.txt").exists() or any(root.glob("*.py")):
         return "python"
+    if (root / "go.mod").exists():
+        return "go"
+    if (root / "package.json").exists():
+        return "javascript"
+    suffixes = {p.suffix.lower() for p in _source_files(root)}
+    if suffixes & {".cpp", ".cc", ".cxx", ".hpp", ".hh"}:
+        return "c++"
+    if suffixes & {".c", ".h"}:
+        return "c"
+    if suffixes & {".py"}:
+        return "python"
+    if suffixes & {".js", ".ts", ".mjs"}:
+        return "javascript"
     return "other"
+
+
+def _source_files(root: Path, limit: int = 2000):
+    """Files a few levels down (build output and our own state left out)."""
+    from .progress import _iter_files
+
+    for i, path in enumerate(_iter_files(root)):
+        if i >= limit:
+            return
+        yield path
 
 
 def _only(counter_items, allowed: set) -> dict:

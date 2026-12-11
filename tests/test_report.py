@@ -58,3 +58,21 @@ def test_labels_are_fixed_categories():
     assert reason_category("something brand new about secret.rs") == "other"
     assert check_kind("python -m pytest tests/test_a.py -q") == "pytest"
     assert check_kind("cargo test a && cargo test b") == "cargo test + several test runs"
+
+
+def test_more_languages_and_check_kinds(tmp_path):
+    from lich.report import check_kind, language
+
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "main.c").write_text("int main(void){return 0;}")
+    (tmp_path / "Makefile").write_text("all:\n")
+    assert language(tmp_path) == "c"
+    (tmp_path / "src" / "x.cpp").write_text("")
+    assert language(tmp_path) == "c++"
+    assert check_kind("make && ./build/tests") == "make + runs a program"
+    assert check_kind("cmake -B b && cmake --build b && ctest --test-dir b") == "ctest + cmake"
+    assert check_kind("bash tests/run.sh") == "shell script"
+    assert check_kind("go test ./...") == "go test"
+    assert check_kind("npm test") == "js test"
+    assert check_kind("test -f out.bin && grep -q ok log.txt") == "file/text check"
+    assert check_kind("cargo test") == "cargo test"

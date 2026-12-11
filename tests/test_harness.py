@@ -147,9 +147,11 @@ def test_stuck_tool_asks_the_user(proj):
 
 
 def test_plain_answer_ends_the_turn_and_step_cap(proj):
-    conv, _, coll = convo(proj, Script(("Should I continue?", [])))
+    conv, _, coll = convo(proj, Script(*[("Should I continue?", [])] * 3))
     conv.send_message("x"); conv.run()
     assert coll.report(conv.state.execution_status).end == TurnEnd.MESSAGE
+    # two "keep going" reminders inside the turn first, then the turn ends
+    assert sum(m["content"].startswith("(Lich) You replied without") for m in conv.messages if m["role"] == "user") == 2
 
     many = Script(*[("", [call("run", command=f"echo {i}")]) for i in range(5)])
     conv, _, coll = convo(proj, many, max_iteration_per_run=3)
@@ -207,11 +209,42 @@ def test_context_stays_within_budget(proj):
 def test_old_tool_output_shrinks_first(proj):
     conv, _, _ = convo(proj, Script())
     conv.send_message("THE TASK")
-    for i in range(10):
+    def add(i):
         conv.messages.append({"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "run", "arguments": {"command": f"c{i}"}}}]})
         conv.messages.append({"role": "tool", "tool_name": "run", "content": f"exit code {i}\n" + "x" * 600})
+    for i in range(12):
+        add(i)
+    assert all("trimmed" not in m["content"] for m in conv._request_messages() if m["role"] == "tool")  # up to 12 stay whole
+    add(12)
     sent = [m for m in conv._request_messages() if m["role"] == "tool"]
-    assert len(sent) == 10                                                # nothing dropped
+    assert len(sent) == 13                                                # nothing dropped
     assert sent[0]["content"].startswith("exit code 0\n[older output trimmed")   # first line kept
     assert all("trimmed" not in m["content"] for m in sent[-6:])
+    # stubbed in a batch: the next result doesn't change what was sent before it
+    first = conv._request_messages()
+    add(13)
+    assert conv._request_messages()[:len(first)] == first
     assert all("trimmed" not in m["content"] for m in conv.messages if m["role"] == "tool")  # history itself intact
+
+
+def test_dropping_old_steps_happens_in_batches(proj):
+    conv, _, _ = convo(proj, Script())
+    conv.agent.settings.max_input_tokens = 3000
+    conv.send_message("THE TASK")
+    sends = []
+    for i in range(60):
+        conv.messages.append({"role": "assistant", "content": f"step {i} " + "y" * 300})
+        sends.append(conv._request_messages())
+    assert sends[-1][0]["content"] == "THE TASK"
+    # the prompt's start changes only now and then, not on every call
+    changes = sum(a[1]["content"] != b[1]["content"] for a, b in zip(sends, sends[1:]))
+    assert 0 < changes < 20
+
+
+def test_tool_calls_written_as_text_still_run(proj):
+    reply = 'Let me look.\n<tool_call>\n{"name": "run", "arguments": {"command": "echo hi"}}\n</tool_call>'
+    conv, _, _ = convo(proj, Script((reply, []), ("", [call("finish", summary="ok")])))
+    conv.send_message("x"); conv.run()
+    results = [m for m in conv.messages if m["role"] == "tool"]
+    assert results[0]["tool_name"] == "run" and "hi" in results[0]["content"]
+    assert conv.state.execution_status == "finished"

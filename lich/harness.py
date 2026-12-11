@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import re
 import threading
 import time
 import uuid
@@ -64,6 +65,12 @@ When something only fails on Windows, run the program there yourself to see what
 KEEP_FULL_RESULTS = 6       # the newest tool results stay whole
 STUB_CHARS = 160            # what an old result shrinks to
 CHARS_PER_TOKEN = 3.2       # rough, for budgeting
+TRIM_TO = 0.65              # when over budget, drop old steps down to this share of it, so the
+                            # prompt's start stays the same for many calls (Ollama reuses its cache)
+MAX_TEXT_NUDGES = 2         # replies without a tool call that get "keep going" inside one turn
+CONTINUE_NOTE = ("(Lich) You replied without calling a tool, so nothing happened. If the milestone is done "
+                 "and its check passes, call finish. If you can't go on, call stuck. Otherwise make the next "
+                 "tool call now.")
 
 
 # --- events (duck-typed like the SDK's; see collector.py and chat.py) ---------------
@@ -180,6 +187,10 @@ class LiteConversation:
         self.stuck_detection = stuck_detection
         self.state = _State()
         self.messages: list[dict] = []      # Ollama-format history, without the system prompt
+        self._stub_before = 0               # tool results before this index are sent as stubs
+        self._dropped = 0                   # messages after the first one left out to fit
+        self._cpt = CHARS_PER_TOKEN         # chars per token, corrected from what Ollama counts
+        self._nudges = 0
         self.system = SYSTEM_PROMPT.format(mount=mount_point)
         if "run_windows" in tools.names():
             self.system += WINDOWS_NOTE
@@ -209,6 +220,7 @@ class LiteConversation:
 
     def run(self) -> None:
         self._stop.clear()
+        self._nudges = 0
         self.state.execution_status = "running"
         try:
             for _ in range(self.max_steps):
@@ -246,8 +258,18 @@ class LiteConversation:
             self.state.execution_status = "paused"
             return True
         if not calls:
+            calls = _text_tool_calls(text)  # tool calls written as text (the template's parser missed them)
+            if calls:
+                text = _TOOL_CALL_TEXT.sub("", text).strip()
+        if not calls:
             self.messages.append({"role": "assistant", "content": text})
             self._emit(MessageEvent("agent", Message([TextContent(text)], thinking)))
+            if self._nudges < MAX_TEXT_NUDGES and not self._stop.is_set():
+                # Stopping mid-task with a plain reply is the commonest turn end; a check
+                # and a new turn cost more than reminding it right here.
+                self._nudges += 1
+                self.send_message(CONTINUE_NOTE)
+                return False
             self.state.execution_status = "finished"
             return True
 
@@ -306,6 +328,7 @@ class LiteConversation:
             "messages": [{"role": "system", "content": self.system}] + self._request_messages(),
             "tools": tool_schemas(self.tools.names()),
         }
+        sent_chars = _size(payload["messages"]) + len(json.dumps(payload["tools"]))
         text, thinking, calls = "", "", []
         self._cut_for_pause = False
         splitter = ThinkSplitter()
@@ -331,6 +354,10 @@ class LiteConversation:
                     self.usage["prompt"] += p
                     self.usage["completion"] += c
                     self.usage["context"] = p + c
+                    if p > 1000 and sent_chars / p < self._cpt:
+                        # The rough ratio overshot (code and JSON pack fewer chars per token): budget by
+                        # what Ollama counted. Only ever tightens; a cached prompt reports fewer tokens.
+                        self._cpt = max(2.0, sent_chars / p)
                 if self._stop.is_set():
                     break
                 if self.gate is not None and self.gate.paused:
@@ -348,27 +375,33 @@ class LiteConversation:
     # --- context ---------------------------------------------------------------------
 
     def _request_messages(self) -> list[dict]:
-        budget = int(self.agent.settings.max_input_tokens * CHARS_PER_TOKEN) - len(self.system)
+        """The history to send, fitted to max_input_tokens. Ollama reuses its cache
+        for the part of the prompt that didn't change, so old results are stubbed
+        and old steps dropped in batches: the prompt's start then stays the same
+        for many calls instead of shifting (and being re-read whole) on every one."""
+        overhead = len(self.system) + len(json.dumps(tool_schemas(self.tools.names())))
+        budget = int(self.agent.settings.max_input_tokens * self._cpt) - overhead
+        tool_idx = [i for i, m in enumerate(self.messages) if m["role"] == "tool"]
+        full = [i for i in tool_idx if i >= self._stub_before]
+        if len(full) > 2 * KEEP_FULL_RESULTS:  # stub a batch, keeping the newest few whole
+            self._stub_before = full[-KEEP_FULL_RESULTS]
         msgs = [dict(m) for m in self.messages]
-        tool_idx = [i for i, m in enumerate(msgs) if m["role"] == "tool"]
-        for i in tool_idx[:-KEEP_FULL_RESULTS]:  # old results: a stub is enough, the agent saw them
+        for i in tool_idx:
+            if i >= self._stub_before:
+                break
             content = msgs[i]["content"]
             if len(content) > STUB_CHARS:
                 first = content.split("\n", 1)[0][:STUB_CHARS]
                 msgs[i]["content"] = f"{first}\n[older output trimmed; run it again if you need it]"
-        if _size(msgs) <= budget:
-            return msgs
-        # Still too big: drop the oldest steps, keeping the first message (the task).
-        head, rest = msgs[:1], msgs[1:]
-        dropped = 0
-        while rest and _size(head + rest) > budget:
-            rest.pop(0)
-            dropped += 1
-            while rest and rest[0]["role"] == "tool":  # never start with an orphaned result
-                rest.pop(0)
-                dropped += 1
-        note = {"role": "user", "content": f"({dropped} earlier messages were dropped to fit the context window. "
-                                           "The files on disk are current; read them if you need to.)"}
+        head, rest = msgs[:1], msgs[1 + self._dropped:]
+        if _size(head + rest) > budget:  # drop the oldest steps, down to TRIM_TO of the budget
+            while rest and (_size(head + rest) > budget * TRIM_TO or rest[0]["role"] == "tool"):
+                rest.pop(0)  # (never start with an orphaned tool result)
+                self._dropped += 1
+        if not self._dropped:
+            return head + rest
+        note = {"role": "user", "content": f"({self._dropped} earlier messages were dropped to fit the context "
+                                           "window. The files on disk are current; read them if you need to.)"}
         return head + [note] + rest
 
     def _emit(self, event) -> None:
@@ -386,6 +419,22 @@ def _args(raw) -> dict:
         except ValueError:
             return {}
     return {}
+
+
+_TOOL_CALL_TEXT = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+
+
+def _text_tool_calls(text: str) -> list[dict]:
+    """Tool calls the model wrote into its reply as <tool_call>{...}</tool_call>."""
+    calls = []
+    for raw in _TOOL_CALL_TEXT.findall(text or ""):
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            continue
+        if isinstance(obj, dict) and isinstance(obj.get("name"), str):
+            calls.append({"function": {"name": obj["name"], "arguments": obj.get("arguments") or {}}})
+    return calls
 
 
 def _size(msgs: list[dict]) -> int:
