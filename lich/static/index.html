@@ -250,6 +250,28 @@
   .rq .g { font-weight: 700; text-align: center; }
   .rq details { grid-column: 2; padding: 0; }
   .rq details pre { max-height: 200px; }
+  /* the final review's card in the chat: three steps that fill in as it runs */
+  .rvcard { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; margin: 6px 0; background: var(--panel, transparent); }
+  .rvcard.pass { border-color: var(--ok-line); } .rvcard.fail, .rvcard.regressions, .rvcard.error { border-color: var(--bad-line); }
+  .rvcard .rvhead { display: flex; align-items: baseline; gap: 8px; font-weight: 650; }
+  .rvcard .rvhead .dim { font-weight: 400; font-size: 12px; }
+  .rvstep { margin-top: 8px; }
+  .rvstep > .rvt { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .rvstep .num { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px;
+    border: 1px solid var(--border); color: var(--dim); flex: none; }
+  .rvstep.active .num { border-color: var(--accent); color: var(--accent); }
+  .rvstep.done .num { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  .rvstep.bad .num { background: var(--bad, #e5484d); border-color: var(--bad, #e5484d); color: var(--bg); }
+  .rvstep .rvt .dim { font-size: 12px; }
+  .rvrows { margin: 4px 0 0 26px; }
+  .rvrow { display: grid; grid-template-columns: 16px 1fr; gap: 0 6px; font-size: 12.5px; padding: 2px 0; }
+  .rvrow .g { text-align: center; font-weight: 700; }
+  .rvrow details { padding: 0; } .rvrow details pre { max-height: 200px; margin: 4px 0; }
+  .rvrow summary { list-style: none; cursor: pointer; color: var(--text); font-size: 12.5px; padding: 0; } .rvrow summary::-webkit-details-marker { display: none; }
+  .rvrow summary::after { content: " ▸"; color: var(--dim); font-size: 11px; } .rvrow details[open] summary::after { content: " ▾"; }
+  .rvrow.wait .g { color: var(--dim); }
+  .rvresult { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-soft); font-size: 13px; }
+  .rvmore { font-size: 12px; color: var(--dim); cursor: pointer; margin-left: 26px; }
   .ms .stag.review { color: var(--purple); border-color: var(--accent-line); }
 
   /* live: the reply being written, and what the agent is doing right now */
@@ -1750,7 +1772,8 @@ function addChat(r, isLive) {
   }
   if (r.role === "system" && r.level === "divider") S.phase = /^Final review/.test(r.text) ? "review" : "milestone";
   S.lastActivityAt = isLive ? Date.now() : (S.lastActivityAt || Date.now());
-  if (S.chatCount === 0) chat.replaceChildren();
+  if (S.chatCount === 0) { chat.replaceChildren(); S.rv = null; }
+  if (r.role === "system" && r.level === "divider" && !/^Final review/.test(r.text)) S.rv = null;
   // Show how long each step took instead of the clock time (hover for the time).
   // "t" is precise (newer runs); older records only have whole seconds in "ts".
   const at = r.t ? r.t * 1000 : (r.ts ? Date.parse(r.ts) : null);
@@ -1800,7 +1823,11 @@ function addChat(r, isLive) {
       node = el("div", { class: "msg tool" }, el("div", { class: "who" }, `${r.tool} result`), out);
       break;
     }
+    case "review":
+      if (reviewEvent(r)) { S.chatCount++; if (isLive && S.rv) S.rv.card.classList.add("enter"); scrollFeed(false); }
+      return;
     case "check": {
+      if (S.rv && (r.decision === "regression check" || r.decision === "requirement")) { reviewCheck(r); scrollFeed(false); return; }
       const out = el("details", {}, el("summary", { text: "check output" }), el("pre", { class: "mono out", text: cleanTerm(r.text || "").text || "(no output)" }));
       if (!r.passed) out.open = true;
       node = el("div", { class: "msg check " + (r.passed ? "ok" : "bad") },
@@ -1816,6 +1843,105 @@ function addChat(r, isLive) {
   if (isLive) node.classList.add("enter");
   chat.append(node);
   if (++S.chatCount > 1500) { chat.firstChild.remove(); S.chatCount--; }
+}
+
+// ---------- the final review's card ----------
+// One card per review round, built from its chat records: 1. milestone checks
+// again, 2. the reviewer lists the goal's requirements, 3. each one's check.
+// Check records of the review land in the card as one row each.
+function reviewEvent(r) {
+  const chat = $("#chat");
+  if (r.event === "start" || !S.rv) {
+    const step = (n, title) => {
+      const t = el("span", { text: title }), d = el("span", { class: "dim" }), rows = el("div", { class: "rvrows" });
+      const node = el("div", { class: "rvstep" }, el("div", { class: "rvt" }, el("span", { class: "num", text: String(n) }), t, d), rows);
+      return { node, t, d, rows, n: 0, ok: 0 };
+    };
+    const card = el("div", { class: "rvcard" });
+    const s1 = step(1, "Milestone checks again"), s2 = step(2, "Requirements of the goal"), s3 = step(3, "Requirement checks");
+    const head = el("div", { class: "rvhead" }, el("span", { text: `Final review` }), el("span", { class: "dim" }));
+    const result = el("div", { class: "rvresult hidden" });
+    card.append(head, s1.node, s2.node, s3.node, result);
+    chat.append(card);
+    S.rv = { card, head, s1, s2, s3, result, reqs: [], total: 0 };
+    s1.node.classList.add("active");
+  }
+  const R = S.rv;
+  switch (r.event) {
+    case "start":
+      R.head.lastChild.textContent = `round ${r.round}`;
+      R.total = r.milestones || 0;
+      R.s1.d.textContent = R.total ? `0/${R.total}` : "none finished";
+      break;
+    case "reviewer":
+      finishStep(R.s1); R.s2.node.classList.add("active");
+      R.s2.d.textContent = `${r.model} is reading ${r.files} file${r.files === 1 ? "" : "s"}` + (r.consultant ? " (the consultant: can take a few minutes)" : "");
+      break;
+    case "requirements": case "reviewer_failed":
+      finishStep(R.s1);
+      if (r.event === "requirements") {
+        R.s2.d.textContent = `${r.found} from ${r.model} in ${fmtT(r.seconds)}` + (r.suite ? ` + ${r.suite} test-suite run${r.suite === 1 ? "" : "s"}` : "");
+        R.s2.node.classList.remove("active"); R.s2.node.classList.add("done");
+      } else {
+        R.s2.d.textContent = `the reviewer failed: ${r.error}`;
+        R.s2.node.classList.remove("active"); R.s2.node.classList.add("bad");
+      }
+      R.reqs = (r.items || []).map(q => {
+        const g = el("span", { class: "g", text: q.checkable ? "○" : "–", title: q.checkable ? "not checked yet" : "no command can check this" });
+        const row = el("div", { class: "rvrow wait" }, g, el("span", {}, q.requirement, q.checkable ? "" : el("span", { class: "dim", text: " · check it yourself" })));
+        R.s3.rows.append(row);
+        return { ...q, row, g };
+      });
+      R.s3.node.classList.add("active");
+      R.s3.d.textContent = R.reqs.length ? `0/${R.reqs.filter(q => q.checkable).length}` : "nothing to check";
+      break;
+    case "result": {
+      for (const s of [R.s1, R.s2, R.s3]) if (s.node.classList.contains("active")) finishStep(s);
+      for (const s of [R.s2, R.s3]) if (!s.d.textContent && !s.node.classList.contains("done")) { s.d.textContent = "not run"; s.node.style.opacity = ".55"; }
+      const v = r.verdict;
+      R.card.classList.add(v);
+      const [g, cls, text] = {
+        pass: ["✓", "st-ok", `All ${r.passed} checkable requirement${r.passed === 1 ? "" : "s"} pass` + (r.unchecked ? `; ${r.unchecked} you'll want to check yourself` : "")],
+        fail: ["✗", "st-bad", `${r.failed} of ${r.passed + r.failed} requirement${r.passed + r.failed === 1 ? "" : "s"} fail`],
+        regressions: ["!", "st-bad", `${(r.regressions || []).length} finished milestone${(r.regressions || []).length === 1 ? "" : "s"} broke again`],
+        environment: ["!", "st-warn", "Some checks can't be judged in this sandbox"],
+        error: ["!", "st-warn", "The review could not run"],
+      }[v] || ["", "", v];
+      const next = (r.added || []).length ? `Added ${r.added.length} milestone${r.added.length === 1 ? "" : "s"} to fix ${r.added.length === 1 ? "it" : "them"}; the agent carries on.`
+        : v === "regressions" ? (r.may_add ? "Re-opened them; the agent fixes them, then the review runs again." : "Review rounds used up; left as they are.")
+        : v === "fail" ? (r.may_add ? "Already tried as milestones." : "Review rounds used up.") : "";
+      R.result.replaceChildren(...[el("div", {}, el("span", { class: cls, style: "font-weight:700;margin-right:6px", text: g }), text),
+        next ? el("div", { class: "dim", style: "font-size:12px;margin-top:2px", text: next }) : null,
+        r.text ? el("details", { style: "margin-top:4px" }, el("summary", { class: "dim", text: "details" }), el("pre", { class: "mono", text: r.text })) : null].filter(Boolean));
+      R.result.classList.remove("hidden");
+      S.rv = null;  // the next review round gets its own card
+      break;
+    }
+  }
+  return true;
+}
+function finishStep(s) {
+  s.node.classList.remove("active");
+  if (!s.node.classList.contains("bad")) s.node.classList.add(s.bad ? "bad" : "done");
+}
+function reviewCheck(r) {
+  const R = S.rv;
+  // the row's text opens the command (and, when it failed, its output)
+  const row = (text) => el("details", {}, el("summary", { title: r.passed ? "show the command" : "show the command and its output", text }),
+    el("pre", { class: "mono out", text: `$ ${r.command}` + (r.passed ? "" : `\n\n${cleanTerm(r.text || "").text || "(no output)"}`) }));
+  const g = el("span", { class: "g " + (r.passed ? "st-ok" : "st-bad"), text: r.passed ? "✓" : "✗" });
+  if (r.decision === "regression check") {
+    const s = R.s1; s.n++; s.ok += r.passed ? 1 : 0;
+    s.d.textContent = `${s.ok}/${R.total || s.n} still pass` + (s.n - s.ok ? ` · ${s.n - s.ok} broke` : "");
+    if (!r.passed) { s.bad = true; s.rows.append(el("div", { class: "rvrow" }, g, row(String(r.reason || "").replace(/^milestone /, "Milestone ")))); }
+    return;
+  }
+  const s = R.s3; s.n++; s.ok += r.passed ? 1 : 0;
+  const q = R.reqs.find(x => !x.done && x.requirement === r.reason);
+  if (q) { q.done = true; q.row.classList.remove("wait"); q.row.replaceChildren(g, row(q.requirement)); }
+  else s.rows.append(el("div", { class: "rvrow" }, g, row(r.reason || r.command)));
+  if (!r.passed) s.bad = true;
+  s.d.textContent = `${s.ok}/${R.reqs.filter(x => x.checkable).length || s.n} pass`;
 }
 
 // ---------- activity animations ----------

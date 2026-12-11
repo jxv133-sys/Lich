@@ -508,10 +508,7 @@ class Supervisor:
         self.log.say(f"=== Final review (round {round_n}): re-running every check, then testing the goal's requirements")
         self.log.chat({"role": "system", "level": "divider", "text": f"Final review, round {round_n}"})
         finished = [(i, m) for i, m in enumerate(self.contract.milestones, 1) if m.status == "done"]
-        self._review_note(
-            f"Step 1 of 3: re-running the checks of the {len(finished)} finished milestones, to catch anything a later "
-            "milestone broke. Then a model reads the code and lists the goal's requirements (step 2), "
-            "and each requirement's check runs (step 3).")
+        self._review_chat("start", round=round_n, milestones=len(finished))
 
         # 1. Regressions: a later milestone may have broken an earlier one.
         for k, (i, m) in enumerate(finished, 1):
@@ -554,16 +551,12 @@ class Supervisor:
         #    run it (Rust/Python, see testguard.py), then one end-to-end command
         #    per requirement of the goal, written by the model.
         requirements = testguard.suite_checks(self.project_dir) if s.test_guard else []
-        broken = len(report["regressions"])
-        self._review_note(f"Step 1 done: all {len(finished)} milestone checks still pass." if not broken else "")
         try:
             tree, sources = review.gather_sources(self.project_dir, int(s.max_input_tokens * 3 * 0.6))
             self._hold()
             prompt = review.review_prompt(self.contract, tree, sources)
             reviewer = consult.pick(s, "review")[1]
-            self._review_note(f"Step 2 of 3: {reviewer} reads the code ({len(sources)} files) and writes one test "
-                              "command per requirement of the goal." + (" It's the bigger consultant model, so this "
-                                                                        "can take a few minutes." if consult.uses(s, "review") else ""))
+            self._review_chat("reviewer", model=reviewer, files=len(sources), consultant=consult.uses(s, "review"))
             state = {"text": "", "started": time.monotonic()}
 
             def progress(p: dict) -> None:
@@ -584,16 +577,15 @@ class Supervisor:
                 log=self.log.say, task="review", record=self._record_call)
             requirements += found
             self.log.say(f"The review's requirements came from {who} ({_mins(secs)}).")
-            listed = "\n".join(f"{k}. {r['requirement']}" + ("" if r["check"] else " (no command can check this)")
-                                for k, r in enumerate(requirements, 1))
-            self._review_note(f"{who} listed {len(found)} requirement(s) in {_mins(secs)}"
-                              + (f", plus {len(requirements) - len(found)} test-suite run(s)" if len(requirements) > len(found) else "")
-                              + f". Step 3 of 3: checking each one.\n{listed}")
+            self._review_chat("requirements", model=who, seconds=round(secs), found=len(found),
+                              suite=len(requirements) - len(found),
+                              items=[{"requirement": r["requirement"], "checkable": bool(r["check"])} for r in requirements])
         except Quit:
             raise
         except Exception as exc:  # model down, bad JSON...: report it, still run the suite checks
             report["error"] = f"{type(exc).__name__}: {exc}"[:500]
-            self._review_note(f"The reviewer failed ({report['error'][:200]}); running only the test-suite checks.")
+            self._review_chat("reviewer_failed", error=report["error"][:300],
+                              items=[{"requirement": r["requirement"], "checkable": bool(r["check"])} for r in requirements])
 
         known_checks = {m.check for m in self.contract.milestones}
         for k, req in enumerate(requirements, 1):
@@ -625,10 +617,9 @@ class Supervisor:
         self._finish_review(report, may_add)
         return bool(report["added"])
 
-    def _review_note(self, text: str) -> None:
-        """A step of the final review, in the chat."""
-        if text:
-            self.log.chat({"role": "system", "level": "info", "text": text})
+    def _review_chat(self, event: str, **data) -> None:
+        """A step of the final review, for its card in the chat (the page builds one card from these)."""
+        self.log.chat({"role": "review", "event": event, **data})
 
     def _review_status(self, text: str) -> None:
         """What the final review is doing right now (the live line under the chat; not saved)."""
@@ -671,8 +662,10 @@ class Supervisor:
                 text += f" {failed} still fail{'s' if failed == 1 else ''}" + (
                     " (review rounds used up)." if not may_add else " (already tried as milestones).")
         self.log.say(text)
-        self.log.chat({"role": "system", "level": "error" if report["verdict"] in ("fail", "error", "regressions") else "info",
-                       "text": text})
+        self._review_chat("result", verdict=report["verdict"], passed=passed, failed=failed, unchecked=unchecked,
+                          regressions=[{"milestone": r["milestone"], "title": r["title"]} for r in report["regressions"]],
+                          added=list(report["added"]), may_add=may_add, error=report["error"],
+                          text=text if report["verdict"] in ("environment", "error") else "")
         self.log.event("review", round=report["round"], verdict=report["verdict"], passed=passed, failed=failed,
                        unchecked=unchecked, regressions=len(report["regressions"]), added=report["added"],
                        error=report["error"])

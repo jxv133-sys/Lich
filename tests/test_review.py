@@ -146,6 +146,9 @@ def test_review_says_what_it_is_doing(tmp_path, monkeypatch):
     assert any("writing requirement 1: add stores a task" in s for s in status)
     assert any(s.startswith("Step 3/3: checking requirement 2/3: list shows tasks") for s in status)
     assert status[-1] == ""  # cleared at the end
-    notes = [r["text"] for r in seen if r.get("kind") == "chat" and r.get("role") == "system" and r.get("level") == "info"]
-    assert any(n.startswith("Step 1 of 3") for n in notes) and any("Step 2 of 3" in n for n in notes)
-    assert any("listed 3 requirement(s)" in n and "1. add stores a task" in n for n in notes)
+    steps = [r for r in seen if r.get("kind") == "chat" and r.get("role") == "review"]
+    assert [s["event"] for s in steps] == ["start", "reviewer", "requirements", "result"]
+    assert steps[0]["milestones"] == 2
+    assert [i["requirement"] for i in steps[2]["items"]] == [r["requirement"] for r in REQS]
+    assert steps[2]["items"][2]["checkable"] is False
+    assert steps[3]["verdict"] == "pass" and steps[3]["passed"] == 2 and steps[3]["unchecked"] == 1
