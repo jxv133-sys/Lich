@@ -191,6 +191,7 @@ class LiteConversation:
         self._dropped = 0                   # messages after the first one left out to fit
         self._cpt = CHARS_PER_TOKEN         # chars per token, corrected from what Ollama counts
         self._nudges = 0
+        self._whole: dict[str, tuple[int, str]] = {}  # call -> (message index, output) of its last whole result
         self.system = SYSTEM_PROMPT.format(mount=mount_point)
         if "run_windows" in tools.names():
             self.system += WINDOWS_NOTE
@@ -291,7 +292,7 @@ class LiteConversation:
             action = ActionEvent(name, ToolAction(**args), call_id, thought, reasoning)
             self._emit(action)
             result = self.tools.call(name, args)
-            self.messages.append({"role": "tool", "tool_name": name, "content": result.text})
+            self.messages.append({"role": "tool", "tool_name": name, "content": self._same_as_before(name, args, result.text)})
             self._emit(ObservationEvent(name, Observation(result.text, result.exit_code, result.error), call_id, action.id))
             if self.stuck_detection and self._is_stuck(name, args, result.text):
                 self.state.execution_status = "stuck"
@@ -300,6 +301,20 @@ class LiteConversation:
                 self.state.execution_status = "paused"
                 return True
         return False
+
+    def _same_as_before(self, name: str, args: dict, text: str) -> str:
+        """The output to keep: when an identical call gave the identical output and
+        that is still whole in the prompt (re-reading an unchanged file, say),
+        point back to it instead of sending it twice."""
+        sig = f"{name}:{json.dumps(args, sort_keys=True)}"
+        here = len(self.messages)
+        prev = self._whole.get(sig)
+        if (prev and prev[1] == text and len(text) > 400 and prev[0] >= self._stub_before
+                and prev[0] > self._dropped):
+            return (f"(Same output as your identical {name} call a few steps up, which is still in the "
+                    "conversation: nothing has changed since. Use what it showed, or try something different.)")
+        self._whole[sig] = (here, text)
+        return text
 
     def _end(self, name, args, call_id, thought, reasoning) -> bool:
         if name == "finish":

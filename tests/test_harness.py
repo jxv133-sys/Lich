@@ -248,3 +248,13 @@ def test_tool_calls_written_as_text_still_run(proj):
     results = [m for m in conv.messages if m["role"] == "tool"]
     assert results[0]["tool_name"] == "run" and "hi" in results[0]["content"]
     assert conv.state.execution_status == "finished"
+
+
+def test_identical_output_is_not_sent_twice(proj):
+    (proj / "big.txt").write_text("line\n" * 300)
+    script = Script(("", [call("read_file", path="big.txt")]), ("", [call("read_file", path="big.txt")]),
+                    ("", [call("finish", summary="ok")]))
+    conv, _, _ = convo(proj, script)
+    conv.send_message("x"); conv.run()
+    results = [m["content"] for m in conv.messages if m["role"] == "tool" and m["tool_name"] == "read_file"]
+    assert "line" in results[0] and results[1].startswith("(Same output as your identical read_file call")
