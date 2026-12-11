@@ -100,6 +100,7 @@ class Job:
             "started_at": self.started_at,
             "ended_at": self.ended_at,
             "milestone": getattr(self.supervisor, "_milestone_n", 0) or None,
+            "review_status": getattr(self.supervisor, "review_status", "") or "",
             "pause": self._pause(),
         }
 

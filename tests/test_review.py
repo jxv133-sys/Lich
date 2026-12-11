@@ -126,3 +126,26 @@ def test_gather_sources_skips_lockfiles_and_respects_budget(tmp_path):
     tree, sources = review.gather_sources(tmp_path, budget_chars=1000)
     assert "Cargo.lock" in tree and "src/main.rs" in tree
     assert "fn main" in sources and "xxxx" not in sources and "yyyy" not in sources
+
+
+def test_review_says_what_it_is_doing(tmp_path, monkeypatch):
+    sup = _supervisor(tmp_path)
+    seen = []
+    sup.log.add_listener(lambda rec: seen.append(rec))
+
+    def reviewer(prompt, url, model, timeout, on_progress=None):
+        on_progress({"phase": "reading", "delta": "", "tokens": 0})
+        on_progress({"phase": "writing", "delta": '{"requirements":[{"requirement":"add stores a task","ch', "tokens": 9})
+        return REQS
+
+    monkeypatch.setattr(review, "ask_reviewer", reviewer)
+    sup._final_review(_sb(FakeWorkspace()), 1, may_add=True)
+    status = [r["text"] for r in seen if r["kind"] == "review_status"]
+    assert any(s.startswith("Step 1/3: re-running milestone checks (1/2)") for s in status)
+    assert any("reading the code" in s for s in status)
+    assert any("writing requirement 1: add stores a task" in s for s in status)
+    assert any(s.startswith("Step 3/3: checking requirement 2/3: list shows tasks") for s in status)
+    assert status[-1] == ""  # cleared at the end
+    notes = [r["text"] for r in seen if r.get("kind") == "chat" and r.get("role") == "system" and r.get("level") == "info"]
+    assert any(n.startswith("Step 1 of 3") for n in notes) and any("Step 2 of 3" in n for n in notes)
+    assert any("listed 3 requirement(s)" in n and "1. add stores a task" in n for n in notes)

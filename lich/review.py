@@ -157,10 +157,13 @@ def parse_review(text: str) -> list[dict]:
     return out
 
 
-def ask_reviewer(prompt: str, ollama_url: str, model: str, timeout: float) -> list[dict]:
-    from .planner import _post_json
+def ask_reviewer(prompt: str, ollama_url: str, model: str, timeout: float, on_progress=None) -> list[dict]:
+    """The goal's requirements with a check each. on_progress (see planner._stream_json)
+    gets the reply as it's written; it may raise to cancel."""
+    from .planner import _post_json, _stream_json
 
-    response = _post_json(
+    post = _post_json if on_progress is None else (lambda u, p, t: _stream_json(u, p, t, on_progress))
+    response = post(
         ollama_url.rstrip("/") + "/api/chat",
         {
             "model": model,
@@ -227,3 +230,17 @@ def new_report(round_n: int) -> dict:
         "error": "",          # reviewer could not run
         "verdict": "",        # pass | fail | regressions | environment | error
     }
+
+
+_REQ = re.compile(r'"requirement"\s*:\s*"((?:[^"\\]|\\.)*)')
+
+
+def requirements_so_far(text: str) -> list[str]:
+    """The requirements in a reviewer reply that's still being written (the last may be cut off)."""
+    out = []
+    for raw in _REQ.findall(text or ""):
+        try:
+            out.append(json.loads(f'"{raw}"'))
+        except ValueError:
+            out.append(raw)
+    return out

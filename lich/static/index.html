@@ -1620,7 +1620,7 @@ async function openProject(name, skipConfirm = false) {
   $("#feed").replaceChildren(); S.feedCount = 0;
   for (const rec of S.project.log) addFeed(rec);
   $("#chat").replaceChildren(); $("#live").replaceChildren(); S.calls = new Map(); S.chatCount = 0;
-  S.live = null; S.lastRole = null; S.lastSummary = null; S.phase = null; S.lastActivityAt = null;
+  S.live = null; S.lastRole = null; S.lastSummary = null; S.phase = null; S.lastActivityAt = null; S.reviewStatus = "";
   S.context = S.project.context || null; S.prevAt = null;
   for (const rec of S.project.chat) addChat(rec);
   S.lastActivityAt = Date.now();
@@ -1932,6 +1932,7 @@ function renderLiveStatus() {
     if (j.status === "starting") [label, kind] = ["Starting the sandbox...", "boot"];
     else if (j.status === "stopping") [label, kind] = ["Stopping...", "stop"];
     else if (S.live) label = null;  // the live bubble says it
+    else if (S.phase === "review" && (S.reviewStatus || j.review_status)) [label, kind] = [`Final review · ${S.reviewStatus || j.review_status}`, "scan"];
     else if (S.phase === "review" && S.lastRole !== "tool_call") [label, kind] = ["Final review: running checks...", "scan"];
     else if (S.lastRole === "tool_call") [label, kind] = [`Running ${S.lastSummary || "a tool"}...`, toolAnim(S.lastSummary)];
     else if (S.lastRole === "check") [label, kind] = ["Supervisor is deciding what's next...", "radar"];
@@ -2886,6 +2887,7 @@ async function pollEvents() {
             setTimeout(() => openProject(to, true), 0); continue; }
           if (ev.kind === "contract" && ev.deleted) { S.dirty = false; toast(`${ev.project} was deleted.`, "ok"); openWelcome(); refresh = true; continue; }
           if (ev.kind === "stream") { liveStream(ev); continue; }
+          if (ev.kind === "review_status") { S.reviewStatus = ev.text || ""; S.lastActivityAt = Date.now(); renderLiveStatus(); continue; }
           if (ev.kind === "context") { S.context = { tokens: ev.tokens, max: ev.max }; renderRunline(); if (S.tab === "stats" && S.stats) renderStats(); continue; }
           if (ev.kind === "chat") {
             addChat(ev, true);
