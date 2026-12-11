@@ -55,7 +55,7 @@ def signatures(path: Path, text: str) -> list[str]:
 
 
 def _sources(root: Path) -> list[str]:
-    return sorted(f for f in progress.snapshot(root) if Path(f).suffix in SOURCE_SUFFIXES)
+    return sorted(f for f in progress.snapshot(root) if not f.endswith("/") and Path(f).suffix in SOURCE_SUFFIXES)
 
 
 def code_map(root: Path, budget: int, first: list[str] = ()) -> str:
@@ -106,7 +106,7 @@ def previous_milestone(contract: Contract, milestone: Milestone, records: list[d
 
 def relevant_files(root: Path, milestone: Milestone, prev: dict | None) -> list[str]:
     """Files this milestone most likely needs, most likely first."""
-    files = sorted(progress.snapshot(root))
+    files = sorted(f for f in progress.snapshot(root) if not f.endswith("/"))  # not vendored libraries
     text = f"{milestone.title}\n{milestone.instructions}\n{milestone.check}"
     picked: list[str] = []
 
@@ -213,6 +213,8 @@ HEADER_PACKAGES = {
 def includes(root: Path, limit: int = 80) -> list[str]:
     """System headers (#include <...>) the project's C/C++ files use."""
     found: list[str] = []
+    # headers the project carries itself (a vendored jpeglib.h, say) aren't missing
+    own = {p.name for p in progress._iter_files(root, vendored=True) if p.suffix in C_SUFFIXES}
     for rel in _sources(root):
         if Path(rel).suffix not in C_SUFFIXES:
             continue
@@ -221,7 +223,7 @@ def includes(root: Path, limit: int = 80) -> list[str]:
         except OSError:
             continue
         for h in INCLUDE.findall(text):
-            if h not in found:
+            if h not in found and Path(h).name not in own:
                 found.append(h)
                 if len(found) >= limit:
                     return found

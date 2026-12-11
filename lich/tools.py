@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Callable
 
 from .contract import OLD_STATE_DIR, STATE_DIR
-from .progress import _iter_files
+from .progress import _iter_files, vendored_libraries
 
 RUN_OUTPUT = 4000        # characters of command output the model sees
 READ_LINES = 300         # lines per read_file call
@@ -186,7 +186,7 @@ class Tools:
         return target
 
     def _similar(self, raw: str) -> list[str]:
-        names = [p.relative_to(self.root).as_posix() for p in _iter_files(self.root)]
+        names = [p.relative_to(self.root).as_posix() for p in _iter_files(self.root, vendored=True)]
         return difflib.get_close_matches(raw, names, n=3, cutoff=0.5)
 
     def _rel(self, path: Path) -> str:
@@ -258,10 +258,14 @@ class Tools:
         return ToolResult("\n".join(body) + more if body else f"{self._rel(target)} is empty")
 
     def _listing(self, folder: Path) -> ToolResult:
-        files = [p for p in _iter_files(self.root) if folder == self.root or folder in p.parents]
-        names = sorted(p.relative_to(self.root).as_posix() for p in files)
+        names = sorted(p.relative_to(self.root).as_posix() for p in _iter_files(folder))
         shown = names[:200]
         more = f"\n... and {len(names) - 200} more" if len(names) > 200 else ""
+        libs = [f"{lib}/ (vendored library, {n} files; list it to see them)"
+                for lib, (n, _) in sorted(vendored_libraries(self.root).items())
+                if folder == self.root or folder in (self.root / lib).parents]
+        if libs:
+            more += "\n" + "\n".join(libs)
         return ToolResult(f"{self._rel(folder)} is a folder:\n" + ("\n".join(shown) or "(empty)") + more)
 
     def t_write_file(self, path: str, content: str) -> ToolResult:
@@ -297,7 +301,7 @@ class Tools:
             rx = re.compile(str(pattern))
         except re.error:
             rx = re.compile(re.escape(str(pattern)))
-        files = [base] if base.is_file() else [p for p in _iter_files(self.root) if base == self.root or base in p.parents]
+        files = [base] if base.is_file() else list(_iter_files(base))  # vendored code only when searched in
         hits = []
         for f in sorted(files):
             try:
