@@ -229,3 +229,9 @@ def test_pc_check_prints_what_the_pause_sees():
     out = []
     winpc.check(Settings(), "http://127.0.0.1:9", say=out.append, rounds=1)
     assert "free" in out[-1] or "BUSY" in out[-1]
+
+
+def test_ollama_model_runner_is_not_a_game():
+    from lich.usage import NOT_GAMES
+
+    assert {"llama-server.exe", "ollama_llama_server.exe", "ollama.exe", "dwm.exe"} <= NOT_GAMES

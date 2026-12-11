@@ -109,14 +109,15 @@ if os.name == "nt":
 
     def _gpu3d() -> float | None:
         """How busy the GPU's 3D engine is, from everything but Ollama and the
-        desktop compositor: games and 3D apps. (Ollama computes on the
-        compute/CUDA engine, so it doesn't count here.) English counter names."""
+        desktop compositor: games and 3D apps. Ollama's model runner can show up
+        on the 3D engine too (llama-server.exe on newer Ollama), so every Ollama
+        process is left out. English counter names."""
         try:
             out = subprocess.run(["typeperf", r"\GPU Engine(*engtype_3D)\Utilization Percentage", "-sc", "2", "-si", "1"],
                                  capture_output=True, text=True, timeout=15, creationflags=_NO_WINDOW).stdout
         except Exception:
             return None
-        return parse_gpu3d(out, _pids_named({"dwm.exe", "ollama.exe", "ollama app.exe", "ollama_llama_server.exe"}))
+        return parse_gpu3d(out, _pids_named(NOT_GAMES))
 
     def _idle_seconds() -> float | None:
         info = _INPUT(); info.cbSize = ctypes.sizeof(_INPUT)
@@ -144,6 +145,12 @@ else:
 
     def _gpu3d() -> float | None:
         return None
+
+
+# Processes whose GPU use is never "the user is gaming": the desktop compositor
+# and Ollama's own processes (the model runner is llama-server.exe on newer
+# Ollama, ollama_llama_server.exe on older; it can load the 3D engine).
+NOT_GAMES = frozenset({"dwm.exe", "ollama.exe", "ollama app.exe", "ollama_llama_server.exe", "llama-server.exe"})
 
 
 def parse_gpu3d(out: str, skip_pids: set[int]) -> float | None:
