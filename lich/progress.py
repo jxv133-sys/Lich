@@ -14,11 +14,25 @@ from pathlib import Path
 IGNORED_DIRS = {
     ".git", ".lich", ".supervisor", "target", "node_modules", "__pycache__", ".venv", "venv",
     "dist", "build", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cargo", ".idea",
+    "CMakeFiles", "obj", ".cache", ".zig-cache", "zig-out",
+}
+# Compiler output found next to the sources (C/C++ builds put .o files anywhere):
+# not progress, and listing them only fills the agent's prompts.
+BUILD_SUFFIXES = {
+    ".o", ".obj", ".a", ".lib", ".so", ".dll", ".dylib", ".exe", ".pdb", ".ilk", ".exp",
+    ".d", ".gch", ".pch", ".class", ".pyc", ".pyo", ".rlib", ".rmeta", ".wasm",
 }
 MAX_FILE_BYTES = 2_000_000
 
 
-def _iter_files(root: Path):
+def _is_build_dir(name: str) -> bool:
+    return name in IGNORED_DIRS or name.startswith("cmake-build-")
+
+
+def _iter_files(root: Path, build_output: bool = False):
+    """Project files, without build folders, dependencies and our own state.
+    `build_output` keeps compiled files that sit among the sources (the Files tab
+    shows a built .exe, say); progress and the agent's listings leave them out."""
     stack = [root]
     while stack:
         current = stack.pop()
@@ -30,10 +44,11 @@ def _iter_files(root: Path):
             if entry.is_symlink():
                 continue
             if entry.is_dir():
-                if entry.name not in IGNORED_DIRS:
+                if not _is_build_dir(entry.name):
                     stack.append(entry)
             elif entry.is_file():
-                yield entry
+                if build_output or entry.suffix.lower() not in BUILD_SUFFIXES:
+                    yield entry
 
 
 def snapshot(root: Path) -> dict[str, str]:

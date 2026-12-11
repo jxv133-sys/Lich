@@ -344,7 +344,7 @@ class App:
 
         root = self._require_contract(name)
         files = []
-        for p in _iter_files(root):
+        for p in _iter_files(root, build_output=True):
             try:
                 st = p.stat()
             except OSError:
