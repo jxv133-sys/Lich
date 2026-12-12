@@ -344,6 +344,9 @@ class LiteConversation:
             "tools": tool_schemas(self.tools.names()),
         }
         sent_chars = _size(payload["messages"]) + len(json.dumps(payload["tools"]))
+        expect = getattr(self.gate, "expect", None)
+        if expect is not None:  # after a pause the model loads again: that memory isn't a game's
+            expect(s.model)
         text, thinking, calls = "", "", []
         self._cut_for_pause = False
         splitter = ThinkSplitter()

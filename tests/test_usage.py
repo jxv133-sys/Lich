@@ -235,3 +235,26 @@ def test_ollama_model_runner_is_not_a_game():
     from lich.usage import NOT_GAMES
 
     assert {"llama-server.exe", "ollama_llama_server.exe", "ollama.exe", "dwm.exe"} <= NOT_GAMES
+
+
+def test_a_model_lich_is_loading_is_not_a_game():
+    s = Settings(); s.pause_after = 0
+    s.model = "small"
+    clock = Clock()
+    # the big consultant is loading: VRAM and RAM fill up, Ollama doesn't list it yet
+    loading = sample(vram_used_mb=23 * GB, ollama_vram_mb=0, models={}, ram_free_mb=500)
+    now = {"s": sample(vram_used_mb=1 * GB, ollama_vram_mb=0, models={})}
+    gate = UsageGate(s, lambda: now["s"], clock=clock)
+    gate.check_now()
+    gate.expect("big")
+    now["s"] = loading
+    clock.t = 30; gate.check_now(); clock.t = 60; gate.check_now()
+    assert not gate.paused
+    # loaded and listed: after a short settle, memory counts again
+    now["s"] = sample(vram_used_mb=23 * GB, ollama_vram_mb=22 * GB, models={"big": 22 * GB})
+    clock.t = 90; gate.check_now(); clock.t = 200; gate.check_now()
+    assert not gate.paused and "big" not in gate._expecting
+    # without the heads-up the same loading numbers pause it
+    gate2 = UsageGate(s, lambda: loading, clock=Clock())
+    gate2.check_now()
+    assert gate2.paused

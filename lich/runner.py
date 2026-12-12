@@ -222,7 +222,8 @@ class Supervisor:
     def _pausable(self) -> consult.Pausable:
         """Consult/review calls give way to you like the agent does (see consult._call)."""
         return consult.Pausable(hold=self._hold, check_stop=self._check_stop,
-                                paused=lambda: self.gate is not None and self.gate.paused)
+                                paused=lambda: self.gate is not None and self.gate.paused,
+                                expect=lambda model: self.gate.expect(model) if self.gate is not None else None)
 
     def _record_call(self, entry: dict) -> None:
         """One consultant-or-main-model call for planning, review, a rescue... (stats)."""

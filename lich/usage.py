@@ -236,10 +236,16 @@ def is_local(url: str) -> bool:
 
 # --- deciding -------------------------------------------------------------------------
 
-def busy_reasons(s: dict, settings, model_mb: float) -> list[str]:
-    """Why the machine is busy with your work right now ([] = it isn't)."""
+LOAD_GRACE = 15 * 60   # longest a model may take to load (a big one spilling into RAM is slow)
+SETTLE = 20            # seconds after it shows up in Ollama before memory counts again
+
+
+def busy_reasons(s: dict, settings, model_mb: float, loading: bool = False) -> list[str]:
+    """Why the machine is busy with your work right now ([] = it isn't).
+    `loading`: Lich is loading a model right now. Until Ollama lists it, the
+    memory it takes looks like another program's, so VRAM and RAM don't count."""
     reasons = []
-    if s.get("vram_total_mb") and settings.pause_vram_mb:
+    if s.get("vram_total_mb") and settings.pause_vram_mb and not loading:
         others = max(0.0, s["vram_used_mb"] - s.get("ollama_vram_mb", 0))
         fits = s["vram_total_mb"] - others >= model_mb + ROOM_MB if model_mb else False
         if others >= settings.pause_vram_mb and not fits:
@@ -248,7 +254,7 @@ def busy_reasons(s: dict, settings, model_mb: float) -> list[str]:
         reasons.append(f"a game or 3D app keeps the GPU {s['gpu3d_percent']:.0f}% busy")
     idle = s.get("idle_seconds")
     active = idle is None or idle < settings.pause_idle_seconds
-    if active and s.get("ram_total_mb") and settings.pause_ram_free_mb:
+    if active and s.get("ram_total_mb") and settings.pause_ram_free_mb and not loading:
         free = s["ram_free_mb"] + s.get("ollama_ram_mb", 0)  # as if Ollama weren't there
         if free < settings.pause_ram_free_mb:
             reasons.append(f"only {free / 1024:.1f} GB of RAM free")
@@ -338,6 +344,7 @@ class UsageGate:
         self._busy_since: float | None = None
         self._free_since: float | None = None
         self._override = False  # "resume now": ignore until the machine is free once
+        self._expecting: dict[str, float] = {}  # model -> when Lich asked for it (it may be loading)
         self._paused = threading.Event()
         self._resumed = threading.Event(); self._resumed.set()
         self._closed = threading.Event()
@@ -396,8 +403,8 @@ class UsageGate:
         mine = (s.get("models") or {}).get(self.settings.model)
         if mine:
             self.model_mb = mine
-        reasons = busy_reasons(s, self.settings, self.model_mb)
         now = self.clock()
+        reasons = busy_reasons(s, self.settings, self.model_mb, loading=self._loading(s, now))
         if reasons:
             self._free_since = None
             self._busy_since = self._busy_since if self._busy_since is not None else now
@@ -411,6 +418,25 @@ class UsageGate:
             self._free_since = self._free_since if self._free_since is not None else now
             if self.paused and now - self._free_since >= self.settings.resume_after:
                 self._set(False, [])
+
+    def expect(self, model: str) -> None:
+        """Lich is about to call `model`: if it isn't loaded, the memory it takes
+        while loading is ours, not a game's."""
+        if model and model not in (self.last.get("models") or {}) and model not in self._expecting:
+            self._expecting[model] = self.clock()
+
+    def _loading(self, s: dict, now: float) -> bool:
+        listed = s.get("models") or {}
+        loading = False
+        for model, since in list(self._expecting.items()):
+            if model in listed and since > now - LOAD_GRACE:
+                # loaded: give the numbers a moment to settle, then forget it
+                self._expecting[model] = min(since, now - LOAD_GRACE + SETTLE)
+            if now - self._expecting[model] >= LOAD_GRACE:
+                del self._expecting[model]
+            else:
+                loading = True
+        return loading
 
     def resume_now(self) -> None:
         """The user says go on: resume, and don't pause again until the machine

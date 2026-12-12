@@ -48,8 +48,10 @@ class Pausable:
     """How a run lets model calls give way to you: `hold()` waits while paused,
     `paused()` says a pause started, `check_stop()` raises when the run stops."""
 
-    def __init__(self, hold: Callable[[], None], paused: Callable[[], bool], check_stop: Callable[[], None]):
+    def __init__(self, hold: Callable[[], None], paused: Callable[[], bool], check_stop: Callable[[], None],
+                 expect: Callable[[str], None] | None = None):
         self.hold, self.paused, self.check_stop = hold, paused, check_stop
+        self.expect = expect or (lambda model: None)  # tell the pause watcher a model may be loading
 
 
 def _call(fn, url, model, timeout, pause: Pausable | None, log):
@@ -76,6 +78,7 @@ def _call(fn, url, model, timeout, pause: Pausable | None, log):
                 return True
             return False
 
+        pause.expect(model)
         try:
             with interruptible(should_stop):
                 return fn(url, model, timeout)
