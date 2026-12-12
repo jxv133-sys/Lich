@@ -59,8 +59,9 @@ already have unless you changed something. Keep replies short; let the tools do 
 WINDOWS_NOTE = """
 
 A real Windows PC is available: run_windows runs a cmd.exe command there, in a fresh copy of the project
-(sources plus target\\x86_64-pc-windows-gnu). Build first here with `cargo build --target x86_64-pc-windows-gnu`.
-When something only fails on Windows, run the program there yourself to see what it does instead of guessing."""
+(sources plus every .exe/.dll under target\\, not cargo's deps/build dirs). Build first here with `cargo build --target x86_64-pc-windows-gnu`.
+When something only fails on Windows, run the program there yourself to see what it does instead of guessing;
+if a file seems missing there, look with `dir /s /b target\\*.exe` before theorizing."""
 
 KEEP_FULL_RESULTS = 6       # the newest tool results stay whole
 STUB_CHARS = 160            # what an old result shrinks to

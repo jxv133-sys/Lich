@@ -52,6 +52,8 @@ BINARY_SUFFIXES = (".exe", ".dll", ".pdb")
 
 
 # --- the check ------------------------------------------------------------------------
+TARGET_SCRATCH = {"deps", "build", "incremental", ".fingerprint", "examples"}
+
 
 def split_check(check: str) -> tuple[str, str | None]:
     """(sandbox part, Windows part or None). The Windows part follows the
@@ -68,8 +70,10 @@ def split_check(check: str) -> tuple[str, str | None]:
 
 
 def package(project_dir: Path) -> bytes:
-    """The project as a zip for the PC: sources and data, plus the built
-    Windows binaries (top level of target/<windows target>/<profile>/)."""
+    """The project as a zip for the PC: sources and data, plus every built
+    Windows binary (.exe/.dll/.pdb) anywhere under target/, except cargo's
+    intermediate dirs (deps, build, incremental). A check may copy its exe
+    to target\\app.exe, so that has to arrive too."""
     root = Path(project_dir)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
@@ -79,7 +83,8 @@ def package(project_dir: Path) -> bytes:
             if any(p in SKIP_DIRS for p in parts) or not path.is_file() or path.is_symlink():
                 continue
             if parts[0] == "target":
-                ok = (len(parts) == 4 and parts[1] in WIN_TARGETS and path.suffix.lower() in BINARY_SUFFIXES)
+                ok = (path.suffix.lower() in BINARY_SUFFIXES
+                      and not any(p in TARGET_SCRATCH for p in parts[1:-1]))
                 if not ok:
                     continue
             zf.write(path, PurePosixPath(*parts).as_posix())

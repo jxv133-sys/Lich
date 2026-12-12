@@ -30,11 +30,11 @@ def test_package_sends_sources_and_windows_binaries_only(tmp_path):
     p = tmp_path / "proj"
     for rel in ["src/main.rs", "data/in.txt", ".git/HEAD", ".lich/contract.json", "target/debug/app",
                 "target/debug/deps/x.rlib", "target/x86_64-pc-windows-gnu/debug/app.exe",
-                "target/x86_64-pc-windows-gnu/debug/deps/app-123.exe", "target/x86_64-pc-windows-gnu/debug/app.d"]:
+                "target/x86_64-pc-windows-gnu/debug/deps/app-123.exe", "target/x86_64-pc-windows-gnu/debug/app.d", "target/app.exe"]:
         (p / rel).parent.mkdir(parents=True, exist_ok=True)
         (p / rel).write_text("x")
     names = set(zipfile.ZipFile(io.BytesIO(package(p))).namelist())
-    assert names == {"src/main.rs", "data/in.txt", "target/x86_64-pc-windows-gnu/debug/app.exe"}
+    assert names == {"src/main.rs", "data/in.txt", "target/x86_64-pc-windows-gnu/debug/app.exe", "target/app.exe"}
 
 
 @pytest.fixture

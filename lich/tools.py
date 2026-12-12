@@ -76,7 +76,7 @@ TOOL_SPECS = [
     ("revert", "Undo all changes to one file since this milestone began (a file that was added is deleted).",
      {"path": ("string", "The file to put back")}, ["path"]),
     ("run_windows", "Run a cmd.exe command on the user's real Windows PC, in a fresh copy of the project folder "
-                    "(sources plus the Windows build in target\\x86_64-pc-windows-gnu). Build first in the sandbox "
+                    "(sources plus every .exe/.dll under target\\, not cargo's deps/build dirs). Build first in the sandbox "
                     "with `cargo build --target x86_64-pc-windows-gnu`. Use backslashes, no bash.",
      {"command": ("string", "e.g. `target\\x86_64-pc-windows-gnu\\debug\\todo.exe list`"),
       "timeout": ("integer", f"Optional seconds before it is stopped (default {RUN_TIMEOUT})")},
