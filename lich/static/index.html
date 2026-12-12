@@ -555,6 +555,63 @@
   .itool details { flex-basis: 100%; padding: 0 0 0 22px; } .itool details pre { max-height: 220px; font-size: 12px; }
   .itook { font-size: 11.5px; color: var(--faint); margin: -12px 0 16px; font-variant-numeric: tabular-nums; }
   .inotice { font-size: 12.5px; color: var(--dim); font-style: italic; margin: 6px 0; } .inotice.err { color: var(--bad); font-style: normal; }
+  /* the agent's chat, in the ideas chat's style: replies as text, tools as rows, Lich with its skull */
+  #chat { max-width: 860px; margin: 0 auto; }
+  #chat .ia { margin: 4px 0 6px; }
+  .agentturn { margin: 14px 0 4px; } .agentturn .itook { margin: 0 0 8px; }
+  .atool { margin: 3px 0; font-size: 12.5px; color: var(--dim); }
+  .atool .trow { display: flex; gap: 8px; align-items: center; min-width: 0; }
+  .atool .ticon { display: inline-flex; width: 22px; justify-content: center; flex: none; }
+  .atool .ticon .ok { color: var(--ok); font-weight: 700; } .atool .ticon .bad { color: var(--bad); font-weight: 700; }
+  .atool .tlabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+  .atool.running .tlabel { color: var(--dim); }
+  .atool .tstate, .atool .t { color: var(--faint); font-size: 11.5px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .atool .t { margin-left: auto; }
+  .tcmd { font-family: var(--mono); font-size: 12px; background: var(--panel2); padding: 1px 6px; border-radius: 5px; color: var(--text); }
+  .tmore { padding: 0 0 0 30px; margin: 2px 0 4px; }
+  .tmore > summary { font-size: 11.5px; color: var(--faint); cursor: pointer; width: fit-content; }
+  .tmore pre { max-height: 260px; font-size: 12px; margin: 4px 0; }
+  .sv { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 10px; margin: 14px 0; padding: 10px 12px;
+    border-radius: var(--r-lg); background: color-mix(in oklab, var(--accent) 6%, var(--panel)); border: 1px solid var(--accent-line); }
+  .sv.k-nudge, .sv.k-restart, .sv.k-stuck { border-color: var(--warn-line); background: color-mix(in oklab, var(--warn) 5%, var(--panel)); }
+  .sv.k-escalate { border-color: var(--bad-line); background: color-mix(in oklab, var(--bad) 6%, var(--panel)); }
+  .sv.k-done { border-color: var(--ok-line); background: color-mix(in oklab, var(--ok) 6%, var(--panel)); }
+  .svavatar { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); border: 1px solid var(--line-soft); }
+  .svskull { width: 20px; height: 20px; overflow: visible; }
+  .svskull .sk-head, .svskull .sk-face { stroke: var(--text); } .svskull .sk-face { fill: var(--text); }
+  .svskull .sk-prompt { stroke: var(--accent); } .svskull .sk-eye { fill: var(--accent); }
+  .sv.k-nudge .sk-prompt, .sv.k-restart .sk-prompt, .sv.k-stuck .sk-prompt { stroke: var(--warn); }
+  .sv.k-nudge .sk-eye, .sv.k-restart .sk-eye, .sv.k-stuck .sk-eye { fill: var(--warn); }
+  .sv.k-escalate .sk-prompt { stroke: var(--bad); } .sv.k-escalate .sk-eye { fill: var(--bad); }
+  .sv.k-done .sk-prompt { stroke: var(--ok); } .sv.k-done .sk-eye { fill: var(--ok); }
+  .svbody { min-width: 0; font-size: 13px; }
+  .svhead { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; margin-bottom: 3px; }
+  .svhead b { color: var(--text); } .svhead .dim { font-size: 12px; } .svhead .ok { color: var(--ok); font-weight: 650; } .svhead .bad { color: var(--bad); font-weight: 650; }
+  .svhead .t { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+  .svtext { white-space: pre-wrap; word-break: break-word; margin-top: 4px; line-height: 1.5; }
+  .svtext.clamp { max-height: 9em; overflow: hidden; mask-image: linear-gradient(#000 70%, transparent); }
+  .sv .more { font-size: 12px; color: var(--accent); cursor: pointer; margin-top: 2px; }
+  .svact { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--border); color: var(--dim); }
+  .svact.k-done { color: var(--ok); border-color: var(--ok-line); } .svact.k-nudge, .svact.k-restart { color: var(--warn); border-color: var(--warn-line); }
+  .svact.k-escalate { color: var(--bad); border-color: var(--bad-line); } .svact.k-takeover { color: var(--accent); border-color: var(--accent-line); }
+  .svfiles { margin-top: 4px; font-size: 12px; color: var(--dim); }
+  .sv .tcmd { display: inline-block; margin-top: 2px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sv .tmore { padding-left: 0; }
+  /* stepping in: the skull draws itself, its eyes light up, it gives a little nod */
+  .sv.stepin .sk-head { stroke-dasharray: 100; animation: lg-draw .8s cubic-bezier(.4,0,.2,1) backwards; }
+  .sv.stepin .sk-face { animation: lg-eyes .3s .55s ease-out backwards; }
+  .sv.stepin .sk-prompt, .sv.stepin .sk-eye { animation: lg-eyes .3s .7s ease-out backwards; }
+  .sv.stepin .svavatar { animation: sk-nod .5s 1s ease-in-out; }
+  .sv.stepin.k-escalate .sk-eye, .sv.stepin.k-escalate .sk-prompt { animation: lg-eyes .3s .7s ease-out backwards, lg-help 1s 1s ease-in-out 3; }
+  .sv.stepin.k-restart .svskull { animation: sk-spin .7s .9s cubic-bezier(.4,0,.2,1); }
+  @keyframes sk-nod { 30% { transform: rotate(-10deg); } 70% { transform: rotate(8deg); } }
+  @keyframes sk-spin { to { transform: rotate(360deg); } }
+  /* the reply being written */
+  .alive { margin: 14px 0 6px; }
+  .alive .lstate { display: flex; gap: 8px; align-items: center; font-size: 12.5px; color: var(--dim); }
+  .alive .lstate .t { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .alive .lthink2 { color: var(--dim); font-size: 12.5px; white-space: pre-wrap; border-left: 2px solid var(--border); padding: 2px 0 2px 10px; margin: 6px 0 0; max-height: 14em; overflow: auto; }
+  .alive .lthink2.one { max-height: none; border: none; padding-left: 30px; font-style: italic; white-space: normal; }
   .propose { margin: 10px 0 14px; padding: 14px 16px; border-radius: var(--r-lg); border: 1px solid var(--accent-line); background: var(--accent-bg); }
   .propose b { font-size: 15px; } .propose p { margin: 6px 0 10px; color: var(--text); }
   @media (max-width: 1000px) {
@@ -1762,6 +1819,32 @@ function commandBlock(args) {
   if (flags.length) box.append(el("div", { class: "cmdflags", text: flags.join(" · ") }));
   return box;
 }
+// Lich (the supervisor) in the chat: its skull beside what it said or decided.
+// Stepping in (nudge, restart, asking you, a takeover) animates the skull once.
+function svRow(kind, live, ...kids) {
+  const k = String(kind || "say").toLowerCase();
+  const node = el("div", { class: `sv k-${k}` + (live ? " stepin" : "") }, skullIcon(), el("div", { class: "svbody" }, ...kids));
+  return node;
+}
+function skullIcon() {
+  const ns = "http://www.w3.org/2000/svg";
+  const sv = (tag, attrs) => { const e = document.createElementNS(ns, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+  const s = sv("svg", { class: "svskull", viewBox: "0 0 32 32", fill: "none", "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" });
+  s.append(sv("path", { class: "sk-head", pathLength: "100", d: "M16 2.8c-7.6 0-11.8 5.3-11.8 11.4 0 4 2 6.6 4.6 8v4.2c0 1.5 1 2.6 2.6 2.6h9.2c1.6 0 2.6-1.1 2.6-2.6v-4.2c2.6-1.4 4.6-4 4.6-8C27.8 8.1 23.6 2.8 16 2.8z", "stroke-width": "2.4" }),
+    sv("path", { class: "sk-prompt", d: "M8.6 12.2l3.6 3-3.6 3", "stroke-width": "2.6" }),
+    sv("rect", { class: "sk-eye", x: "17.8", y: "12.4", width: "5.2", height: "5.6", rx: "1.2" }),
+    sv("path", { class: "sk-face", d: "M16 19.6l-1.4 2.4h2.8zM13.2 25.4v3.2M16 25.4v3.2M18.8 25.4v3.2", "stroke-width": "1.7" }));
+  return el("span", { class: "svavatar" }, s);
+}
+// A tool still "running" when something else happens (the run stopped, a new
+// turn began) will never get its result: stop its animation.
+function settlePending() {
+  for (const [id, node] of S.calls || []) {
+    if (!node.classList.contains("running")) continue;
+    node.classList.remove("running");
+    node.querySelector(".ticon")?.replaceChildren(el("span", { class: "dim", text: "·" }));
+  }
+}
 function addChat(r, isLive) {
   const chat = $("#chat"); if (!chat) return;
   // What the agent is doing now, for the live status line.
@@ -1793,43 +1876,62 @@ function addChat(r, isLive) {
   let node = null;
   switch (r.role) {
     case "system":
-      if (r.level === "divider") node = el("div", { class: "chatdiv", text: r.text });
-      else node = el("div", { class: "msg system" + (r.level === "error" ? " error" : "") }, el("div", { class: "body", text: r.text }));
+      if (r.level === "divider") { settlePending(); node = el("div", { class: "chatdiv", text: r.text }); }
+      else node = el("div", { class: "inotice" + (r.level === "error" ? " err" : "") }, ...inline(r.text || ""));
       break;
     case "supervisor":
-      node = el("div", { class: "msg supervisor" }, el("div", { class: "who" }, "Supervisor → agent", took(null)), ...collapsible(r.text));
+      settlePending();
+      node = svRow(r.decision || "say", isLive, el("div", { class: "svhead" }, el("b", { text: "Lich" }), el("span", { class: "dim", text: "to the agent" }), took(null)),
+        ...collapsible(r.text || "", "svtext"));
       break;
-    case "agent":
-      node = el("div", { class: "msg agent" }, el("div", { class: "who" }, "Agent", took(since)), thinkingBlock(r.thinking), ...collapsible(r.text));
+    case "supervisor_note":
+      settlePending();
+      node = svRow(r.kind || "note", isLive, el("div", { class: "svhead" }, el("b", { text: "Lich" }),
+        el("span", { class: `svact k-${r.kind}`, text: r.kind === "takeover" ? "consultant takes over" : r.kind || "" })), el("div", { class: "svtext", text: r.text || "" }));
       break;
+    case "agent": {
+      settlePending();
+      const parts = [];
+      if (r.thinking) { const th = thinkingNode(r.thinking, null); th.classList.add("thinking"); th.classList.toggle("hidden", !$("#f-thinking").checked); parts.push(th); }
+      if (r.text) parts.push(el("div", { class: "ia" }, ...md(r.text)));
+      const tk = tookText(since);
+      if (tk) parts.push(el("div", { class: "itook", title: when ? `sent ${when}` : "", text: `${r.text ? "answered" : "thought"} in ${tk}` }));
+      node = el("div", { class: "agentturn" }, ...parts);
+      break;
+    }
     case "tool_call": {
+      settlePending();
       const isTerm = TERMINAL_TOOLS.includes(r.tool) && r.args && typeof r.args.command === "string";
-      node = el("div", { class: "msg tool" + (isTerm ? " term" : "") },
-        el("div", { class: "who" }, r.tool, took(since)),
-        thinkingBlock(r.thinking),
-        isTerm ? commandBlock(r.args) : el("div", { class: "summary", text: r.summary }),
-        callArgsBlock(r));
+      const label = isTerm ? el("code", { class: "tcmd", text: "$ " + String(r.args.command).replace(/^cd \/workspace\/project\s*(&&|;)\s*/, "").split("\n")[0] })
+        : el("span", { text: r.summary || r.tool });
+      const icon = el("span", { class: "ticon" }, isLive ? anim(isTerm ? "term" : toolAnim(r.summary)) : el("span", { class: "dim", text: "·" }));
+      const state = el("span", { class: "tstate" });
+      const more = el("details", { class: "tmore" }, el("summary", { text: "details" }),
+        isTerm ? commandBlock(r.args) : null, thinkingBlock(r.thinking), callArgsBlock(r));
+      node = el("div", { class: "atool" + (isLive ? " running" : "") }, el("div", { class: "trow" }, icon, el("span", { class: "tlabel" }, label), state, took(since)), more);
       if (r.call_id) { S.calls.set(r.call_id, node); node.dataset.at = at ?? ""; }
       break;
     }
     case "tool_result": {
       const term = TERMINAL_TOOLS.includes(r.tool);
-      // Older records weren't cleaned on the server: clean them here too.
       const cleaned = term ? cleanTerm(r.text || "") : { text: r.text || "", exit: null };
       const exit = term ? (r.exit_code ?? cleaned.exit) : null;
       const text = cleaned.text;
       const lines = text ? text.split("\n").length : 0;
       const call = S.calls.get(r.action_id);
       const ran = call && call.dataset.at && at != null ? tookText((at - Number(call.dataset.at)) / 1000) : "";
-      const failed = exit != null && exit !== 0;
-      const label = el("summary", { title: when ? `finished ${when}` : "" },
-        text ? `output (${lines} line${lines === 1 ? "" : "s"})` : "no output", ran ? ` · ran ${ran}` : "",
-        exit != null ? el("span", { class: "exitb " + (exit === 0 ? "ok" : exit === -1 ? "run" : "bad"),
-          text: exit === 0 ? "✓ exit 0" : exit === -1 ? "still running" : `✗ exit ${exit}` }) : null);
-      const out = el("details", { class: text ? "" : "empty" }, label, text ? el("pre", { class: "mono out", text }) : null);
-      if (text && (failed || (lines <= 8 && text.length < 800))) out.open = true;
-      if (call) { call.append(out); S.calls.delete(r.action_id); scrollFeed(false); return; }
-      node = el("div", { class: "msg tool" }, el("div", { class: "who" }, `${r.tool} result`), out);
+      const failed = (exit != null && exit !== 0 && exit !== -1) || /^(error|Error|ERROR)\b/.test(text);
+      const out = el("pre", { class: "mono out", text: text || "(no output)" });
+      if (call) {
+        call.classList.remove("running");
+        call.querySelector(".ticon").replaceChildren(el("span", { class: failed ? "bad" : "ok", text: failed ? "✗" : exit === -1 ? "…" : "✓" }));
+        call.querySelector(".tstate").textContent = [exit != null && exit !== 0 ? (exit === -1 ? "still running" : `exit ${exit}`) : "", text ? `${lines} line${lines === 1 ? "" : "s"}` : "no output", ran ? `ran ${ran}` : ""].filter(Boolean).join(" · ");
+        const more = call.querySelector(".tmore"); more.append(out);
+        if (failed && lines <= 30) more.open = true;
+        S.calls.delete(r.action_id); scrollFeed(false); return;
+      }
+      node = el("div", { class: "atool" }, el("div", { class: "trow" }, el("span", { class: "ticon" }, el("span", { class: "ok", text: "✓" })), el("span", { class: "tlabel", text: `${r.tool} result` })),
+        el("details", { class: "tmore" }, el("summary", { text: "output" }), out));
       break;
     }
     case "review":
@@ -1837,13 +1939,16 @@ function addChat(r, isLive) {
       return;
     case "check": {
       if (S.rv && (r.decision === "regression check" || r.decision === "requirement")) { reviewCheck(r); scrollFeed(false); return; }
-      const out = el("details", {}, el("summary", { text: "check output" }), el("pre", { class: "mono out", text: cleanTerm(r.text || "").text || "(no output)" }));
-      if (!r.passed) out.open = true;
-      node = el("div", { class: "msg check " + (r.passed ? "ok" : "bad") },
-        el("div", { class: "who" }, r.passed ? "✓ check passed" : `✗ check failed (exit ${r.exit_code})`, took(r.seconds ?? null)),
-        el("div", { class: "summary mono", style: "padding:2px 10px", text: r.command }),
-        el("div", { class: "body" }, el("span", { class: `badge act d-${r.decision || "none"}`, text: (r.decision || "").toUpperCase() }), r.reason || ""),
-        (r.changed || []).length ? el("div", { class: "body" }, "files changed: ", ...r.changed.map(fileChip)) : null,
+      settlePending();
+      const out = el("details", { class: "tmore" }, el("summary", { text: "check output" }), el("pre", { class: "mono out", text: cleanTerm(r.text || "").text || "(no output)" }));
+      const d = r.decision || "";
+      const verdict = { done: "milestone done", nudge: "nudged", restart: "restarted", escalate: "asked you", stuck: "stuck" }[d] || d;
+      node = svRow(r.passed && d === "done" ? "done" : d || "check", isLive,
+        el("div", { class: "svhead" }, el("b", { text: "Lich" }), el("span", { class: "dim", text: "ran the check" }),
+          el("span", { class: r.passed ? "ok" : "bad", text: r.passed ? "✓ passed" : `✗ failed (exit ${r.exit_code})` }), took(r.seconds ?? null)),
+        el("code", { class: "tcmd", text: "$ " + (r.command || "") }),
+        el("div", { class: "svtext" }, verdict ? el("span", { class: `svact k-${d}`, text: verdict }) : null, r.reason ? " " + r.reason : ""),
+        (r.changed || []).length ? el("div", { class: "svfiles" }, "changed: ", ...r.changed.map(fileChip)) : null,
         out);
       break;
     }
@@ -2025,32 +2130,31 @@ function renderLive() {
   const box = $("#live"); if (!box || !S.live) return;
   const L = S.live;
   if (!L.node || !L.node.isConnected) {
-    L.body = el("div", { class: "body" });
-    L.think = el("div", { class: "lthink" });
-    L.state = el("span", { class: "state" });
-    L.anim = el("span", { style: "display:inline-flex" });
-    L.node = el("div", { class: "msg agent live" }, el("div", { class: "who" }, "Agent", L.anim, L.state), L.think, L.body);
+    L.anim = el("span", { class: "ticon" });
+    L.state = el("span", { class: "shimmer" });
+    L.clock = el("span", { class: "t" });
+    L.think = el("div", { class: "lthink2" });
+    L.body = el("div", { class: "ia streaming" });
+    L.node = el("div", { class: "alive" }, el("div", { class: "lstate" }, L.anim, L.state, L.clock), L.think, L.body);
     box.prepend(L.node);
   }
-  // The SDK streams reasoning and reply text, but not tool calls. When the
-  // stream goes quiet without the finished step arriving, the model is almost
-  // always writing a tool call (a file's content, a command): say so.
+  // Reasoning and reply text stream in; tool calls don't. When the stream goes
+  // quiet without the finished step arriving, the model is almost always
+  // writing a tool call (a file's content, a command): say so.
   const quiet = Date.now() - L.lastAt;
   const acting = quiet > 2500;
   const guess = acting ? guessAction(L.thinking + "\n" + L.text) : null;
   const showThinking = $("#f-thinking").checked;
-  L.think.classList.toggle("hidden", !L.thinking);
-  L.think.classList.toggle("collapsed", !showThinking);
-  L.think.classList.toggle("shimmer", !showThinking && !acting);
+  L.think.classList.toggle("hidden", !L.thinking || (acting && !showThinking));
+  L.think.classList.toggle("one", !showThinking);
   if (showThinking) { if (L.think.textContent !== L.thinking) { const stick = atBottom(L.think); L.think.textContent = L.thinking; if (stick) L.think.scrollTop = L.think.scrollHeight; } }
   else L.think.textContent = lastSentence(L.thinking);  // one moving line instead of a wall of text
-  L.body.textContent = L.text;
-  L.body.classList.toggle("hidden", !L.text && !!L.thinking);
-  L.node.classList.toggle("acting", acting);
+  if (L.shown !== L.text) { L.shown = L.text; L.body.replaceChildren(...md(L.text)); }
+  L.body.classList.toggle("hidden", !L.text);
   setAnim(L.anim, acting ? guess.kind : L.text ? "type" : "think");
-  L.state.textContent = acting ? `writing ${guess.what} · ${duration(quiet / 1000)}`
-    : `${L.text ? "writing" : "thinking"} · ${duration((Date.now() - L.startedAt) / 1000)}`;
+  L.state.textContent = acting ? `Writing ${guess.what}` : L.text ? "Writing..." : "Thinking...";
   L.state.title = acting ? "The model is writing its next step (file contents or a command). It shows up here once it's complete." : "";
+  L.clock.textContent = duration((acting ? quiet : Date.now() - L.startedAt) / 1000);
   renderLiveStatus();
   scrollFeed(false);
 }
@@ -3049,6 +3153,7 @@ async function pollEvents() {
         }
         if (["job", "planning", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind)) refresh = true;
         if (ev.kind === "job" && ev.status === "finished" && ev.project === S.current && S.view === "project") setTimeout(celebrate, 700);
+        if (ev.kind === "job" && ev.project === S.current && !ev.active) { if (S.live) dropLive(); settlePending(); renderLiveStatus(); }
         if (["job", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind) && ev.project === S.current) reload = true;
         if (["turn", "escalate", "guidance", "skip", "contract", "job", "review"].includes(ev.kind) && ev.project === S.current) stats = true;
         // each model response (a reply or a tool call and its result) moves the live numbers
