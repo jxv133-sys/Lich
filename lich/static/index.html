@@ -1774,6 +1774,15 @@ function addChat(r, isLive) {
   S.lastActivityAt = isLive ? Date.now() : (S.lastActivityAt || Date.now());
   if (S.chatCount === 0) { chat.replaceChildren(); S.rv = null; }
   if (r.role === "system" && r.level === "divider" && !/^Final review/.test(r.text)) S.rv = null;
+  // Final reviews logged before the card existed: build the same card from their records.
+  if (r.role === "system" && r.level === "divider" && /^Final review/.test(r.text)) {
+    S.rv = null; reviewEvent({ event: "start", fromDivider: true, round: (r.text.match(/round (\d+)/) || [])[1] || "?", milestones: 0 });
+    S.rv.legacy = S.rv.fromDivider = true;
+  }
+  if (r.role === "system" && r.level !== "divider" && S.rv && S.rv.legacy) {
+    if (/^Final review/.test(r.text || "")) { reviewLegacyResult(r); return; }
+    if (/^Step \d|requirement\(s\) in |^The reviewer failed/.test(r.text || "")) return;  // short-lived step notes
+  }
   // Show how long each step took instead of the clock time (hover for the time).
   // "t" is precise (newer runs); older records only have whole seconds in "ts".
   const at = r.t ? r.t * 1000 : (r.ts ? Date.parse(r.ts) : null);
@@ -1851,7 +1860,8 @@ function addChat(r, isLive) {
 // Check records of the review land in the card as one row each.
 function reviewEvent(r) {
   const chat = $("#chat");
-  if (r.event === "start" || !S.rv) {
+  const fresh = r.event === "start" && S.rv && S.rv.fromDivider;  // the card the divider just opened
+  if (!S.rv || (r.event === "start" && !fresh)) {
     const step = (n, title) => {
       const t = el("span", { text: title }), d = el("span", { class: "dim" }), rows = el("div", { class: "rvrows" });
       const node = el("div", { class: "rvstep" }, el("div", { class: "rvt" }, el("span", { class: "num", text: String(n) }), t, d), rows);
@@ -1867,6 +1877,7 @@ function reviewEvent(r) {
     s1.node.classList.add("active");
   }
   const R = S.rv;
+  if (!r.fromDivider) { R.legacy = false; R.fromDivider = false; }  // real step records: not an old log
   switch (r.event) {
     case "start":
       R.head.lastChild.textContent = `round ${r.round}`;
@@ -1919,6 +1930,20 @@ function reviewEvent(r) {
     }
   }
   return true;
+}
+function reviewLegacyResult(r) {
+  const R = S.rv;
+  for (const s of [R.s1, R.s2, R.s3]) if (s.node.classList.contains("active")) finishStep(s);
+  if (!R.s2.d.textContent && R.s3.n) { R.s2.d.textContent = "listed by the reviewer"; R.s2.node.classList.add("done"); }
+  if (R.s3.n) R.s3.node.classList.add(R.s3.bad ? "bad" : "done");
+  if (!R.s3.n && !R.s3.d.textContent) { R.s3.d.textContent = "not run"; R.s3.node.style.opacity = ".55"; }
+  if (!R.s3.n) { R.s2.d.textContent = R.s2.d.textContent || "not run"; if (!R.s2.node.classList.contains("done")) R.s2.node.style.opacity = ".55"; }
+  const bad = r.level === "error";
+  R.card.classList.add(bad ? "fail" : "pass");
+  const text = String(r.text).replace(/^Final review:\s*/, "");
+  R.result.replaceChildren(el("div", {}, el("span", { class: bad ? "st-bad" : "st-ok", style: "font-weight:700;margin-right:6px", text: bad ? "✗" : "✓" }), text));
+  R.result.classList.remove("hidden");
+  S.rv = null;
 }
 function finishStep(s) {
   s.node.classList.remove("active");
