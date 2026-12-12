@@ -258,3 +258,17 @@ def test_identical_output_is_not_sent_twice(proj):
     conv.send_message("x"); conv.run()
     results = [m["content"] for m in conv.messages if m["role"] == "tool" and m["tool_name"] == "read_file"]
     assert "line" in results[0] and results[1].startswith("(Same output as your identical read_file call")
+
+
+def test_user_message_mid_run_is_read_at_the_next_step(proj):
+    inbox = [[], ["why is the check failing?"], []]
+    script = Script(
+        ("", [call("run", command="echo a")]),
+        ("It fails because main.py says hi.", []),       # answers the user in plain text...
+        ("", [call("finish", summary="ok")]),             # ...is reminded to go on, and does
+    )
+    conv, _, coll = convo(proj, script, inbox=lambda: inbox.pop(0) if inbox else [])
+    conv.send_message("x"); conv.run()
+    assert coll.report(conv.state.execution_status).end == TurnEnd.FINISHED
+    sent = script.payloads[1]["messages"]
+    assert sent[-1]["role"] == "user" and "why is the check failing?" in sent[-1]["content"]

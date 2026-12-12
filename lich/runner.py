@@ -70,6 +70,8 @@ class Supervisor:
         self.infra_error = ""  # set when the run stopped because the sandbox wasn't usable
         self.sandbox: Sandbox | None = None
         self._conversation = None
+        self._inbox: list[str] = []  # the user's messages for the agent, read at its next step
+        self._inbox_lock = threading.Lock()
         self._milestone_n = 0  # tags chat records with the milestone they belong to
         # The model's output while it's still being generated (web UI only).
         self._live_turn: dict | None = None
@@ -101,6 +103,23 @@ class Supervisor:
                 return
             except Exception:
                 continue
+
+    def interject(self, text: str) -> bool:
+        """The user talks to the agent mid-run. Delivered at the agent's next step;
+        False when no conversation is running (then the page asks the model apart)."""
+        conversation = self._conversation
+        if conversation is None or getattr(conversation.state, "execution_status", "") != "running":
+            return False
+        with self._inbox_lock:
+            self._inbox.append(text)
+        self.log.chat({"role": "user_note", "text": text}, milestone=self._milestone_n)
+        self.log.event("interject", chars=len(text))
+        return True
+
+    def _take_inbox(self) -> list[str]:
+        with self._inbox_lock:
+            notes, self._inbox = self._inbox, []
+        return notes
 
     def _check_stop(self) -> None:
         if self._stop.is_set():
@@ -705,7 +724,8 @@ class Supervisor:
                       check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout,
                       baseline=files, windows=self._windows_runner())
         return LiteConversation(agent, tools, callbacks=[collector.on_event], gate=self.gate,
-                                max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point)
+                                max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point,
+                                inbox=self._take_inbox)
 
     def _run_milestone(self, sandbox: Sandbox, agent, milestone: Milestone) -> None:
         n = self.contract.index_of(milestone)

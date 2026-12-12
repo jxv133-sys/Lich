@@ -529,6 +529,12 @@
   .ideas-scroll { overflow-y: auto; }
   .ideas-thread { max-width: 760px; margin: 0 auto; padding: 28px 24px 12px; }
   .ideas-compose { padding: 10px 24px 16px; }
+  .talkbar { position: sticky; bottom: 0; z-index: 4; padding: 10px 20px 14px;
+    background: linear-gradient(to bottom, transparent, var(--bg) 22px); }
+  .talkbar .composebox, .talkbar .composehint { max-width: 860px; }
+  #chat .iu { margin-left: 25%; }
+  .iu .who { display: block; font-size: 11px; color: var(--dim); margin-bottom: 3px; }
+  .agentturn .asked { font-size: 11px; color: var(--dim); margin-bottom: 4px; }
   .composebox { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; background: var(--panel);
     border: 1px solid var(--border); border-radius: var(--r-lg); padding: 8px 8px 8px 14px; }
   .composebox:focus-within { border-color: var(--accent-line); }
@@ -1035,7 +1041,16 @@
         <label id="opt-follow"><input type="checkbox" id="f-follow" checked> follow</label>
         <label id="opt-changed" class="hidden"><input type="checkbox" id="f-changed"> changed only</label>
       </div>
-      <div class="pane" id="pane-chat"><div id="chat"></div><div id="live"></div></div>
+      <div class="pane" id="pane-chat"><div id="chat"></div><div id="live"></div>
+        <div class="talkbar">
+          <div class="composebox">
+            <textarea id="tk-text" rows="1" placeholder="Talk to the agent: ask what's wrong, give a hint"></textarea>
+            <button class="primary" id="tk-send">Send</button>
+            <button class="danger hidden" id="tk-stop">Stop</button>
+          </div>
+          <div class="dim composehint" id="tk-hint"></div>
+        </div>
+      </div>
       <div class="pane hidden" id="pane-activity"><div id="feed"></div></div>
       <div class="pane hidden" id="pane-stats"><div id="stats"></div></div>
       <button class="jump hidden" id="jump">↓ Latest</button>
@@ -1426,6 +1441,75 @@ async function sendIdea() {
   }
 }
 
+// ---------- talking to the project's agent ----------
+// Mid-turn the message joins the agent's conversation (its answer shows up in
+// the chat like any reply); otherwise the agent model answers here, streamed.
+function talkHint(j = job()) {
+  const h = $("#tk-hint"); if (!h) return;
+  const running = j && j.active && j.project === S.current;
+  h.textContent = (running ? "Mid-turn it reads this at its next step and answers in the chat; otherwise it answers from the run's log."
+    : "The agent answers from the run's log (it can't run tools here).") + " Enter to send.";
+}
+function setupTalk() {
+  const ta = $("#tk-text"); if (!ta || ta.dataset.ready) return; ta.dataset.ready = "1";
+  $("#tk-send").onclick = () => sendTalk();
+  $("#tk-stop").onclick = () => S.talk && S.talk.abort();
+  ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(ta.scrollHeight, 220) + "px"; });
+  ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendTalk(); } });
+  talkHint();
+}
+async function sendTalk() {
+  const ta = $("#tk-text"); const text = ta.value.trim(); const name = S.current;
+  if (!text || S.talk || !name) return;
+  ta.value = ""; ta.style.height = "auto";
+  const abort = new AbortController(); S.talk = abort;
+  $("#tk-send").classList.add("hidden"); $("#tk-stop").classList.remove("hidden");
+  const chat = $("#chat");
+  let turn = null, cur = null, think = null, waiting = null, startedAt = Date.now();
+  const render = () => { if (cur) cur.node.replaceChildren(...md(cur.text)); scrollFeed(false); };
+  let pending = false; const schedule = () => { if (!pending) { pending = true; requestAnimationFrame(() => { pending = false; render(); }); } };
+  const handle = (ev) => {
+    if (ev.type === "delivered") { toast("Sent. The agent reads it at its next step."); return; }
+    if (ev.type === "asking") {
+      addChat({ role: "user_note", text, asked: true, t: Date.now() / 1000 }, true);
+      turn = el("div", { class: "agentturn enter" }, el("div", { class: "asked", text: "answering you (from the run's log, no tools)" }));
+      waiting = el("div", { class: "atool running" }, el("div", { class: "trow" }, el("span", { class: "ticon" }, anim("think")), el("span", { class: "tlabel dim", text: ev.busy ? "Thinking... (the run is using the model too)" : "Thinking..." })));
+      turn.append(waiting); chat.append(turn); scrollFeed(false); return;
+    }
+    if (!turn) return;
+    if (waiting && (ev.type === "thinking" || ev.type === "text")) { waiting.remove(); waiting = null; }
+    if (ev.type === "thinking") {
+      if (!think) { think = thinkingNode("", 0, true); think.classList.add("thinking"); turn.append(think); think.started = Date.now(); }
+      think.querySelector(".tx").textContent += ev.text; scrollFeed(false);
+    } else if (ev.type === "text") {
+      if (think) { think.querySelector("summary").replaceChildren(el("span", { text: `Thought for ${Math.round((Date.now() - think.started) / 1000)}s` })); think = null; }
+      if (!cur) { cur = { text: "", node: el("div", { class: "ia streaming" }) }; turn.append(cur.node); }
+      cur.text += ev.text; schedule();
+    } else if (ev.type === "error") turn.append(el("div", { class: "inotice err", text: ev.text }));
+  };
+  try {
+    const headers = { "Content-Type": "application/json" }; const token = localStorage.getItem("supervisorToken"); if (token) headers["X-Token"] = token;
+    const res = await fetch(`/api/projects/${encodeURIComponent(name)}/talk`, { method: "POST", headers, body: JSON.stringify({ text }), signal: abort.signal });
+    if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || res.statusText); }
+    const reader = res.body.getReader(), dec = new TextDecoder(); let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read(); if (done) break;
+      buf += dec.decode(value, { stream: true }); let nl;
+      while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (line) handle(JSON.parse(line)); }
+    }
+  } catch (e) {
+    if (e.name === "AbortError") { if (turn) turn.append(el("div", { class: "inotice", text: "Stopped." })); }
+    else { toast(e.message); if (!turn) ta.value = text; }
+  } finally {
+    if (waiting) waiting.remove();
+    if (cur) { render(); cur.node.classList.remove("streaming"); }
+    if (turn && cur) { const tk = tookText((Date.now() - startedAt) / 1000); if (tk) turn.append(el("div", { class: "itook", text: `answered in ${tk}` })); }
+    if (turn) S.chatCount++;
+    S.talk = null;
+    if ($("#tk-send")) { $("#tk-send").classList.remove("hidden"); $("#tk-stop").classList.add("hidden"); }
+  }
+}
+
 // ---------- new project: shaping the goal with the assistant ----------
 // S.ga = { idea, answers: [{question, answer}], rounds: [{note, questions, answered}], goal, name, ready, started }
 const GA_KEY = "newProjectDraft";
@@ -1692,7 +1776,7 @@ async function openProject(name, skipConfirm = false) {
   };
   $("#f-changed").onchange = renderFileList;
   document.querySelectorAll(".tab").forEach(b => b.onclick = () => switchTab(b.dataset.tab));
-  watchScroll($("#pane-chat")); watchScroll($("#pane-activity"));
+  watchScroll($("#pane-chat")); watchScroll($("#pane-activity")); setupTalk();
   $("#f-follow").onchange = () => { if ($("#f-follow").checked) scrollFeed(true); renderJump(); };
   renderEditor(); renderProjectChrome(); renderSidebar();
   // history from disk, then live events continue appending
@@ -1889,9 +1973,14 @@ function addChat(r, isLive) {
       node = svRow(r.kind || "note", isLive, el("div", { class: "svhead" }, el("b", { text: "Lich" }),
         el("span", { class: `svact k-${r.kind}`, text: r.kind === "takeover" ? "consultant takes over" : r.kind || "" })), el("div", { class: "svtext", text: r.text || "" }));
       break;
+    case "user_note":
+      settlePending();
+      node = el("div", { class: "iu" }, el("span", { class: "who", text: r.asked ? "you asked" : "you, to the agent" }), r.text || "");
+      break;
     case "agent": {
       settlePending();
       const parts = [];
+      if (r.asked) parts.push(el("div", { class: "asked", text: "answering you (from the run's log, no tools)" }));
       if (r.thinking) { const th = thinkingNode(r.thinking, null); th.classList.add("thinking"); th.classList.toggle("hidden", !$("#f-thinking").checked); parts.push(th); }
       if (r.text) parts.push(el("div", { class: "ia" }, ...md(r.text)));
       const tk = tookText(since);
@@ -3153,6 +3242,7 @@ async function pollEvents() {
         }
         if (["job", "planning", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind)) refresh = true;
         if (ev.kind === "job" && ev.status === "finished" && ev.project === S.current && S.view === "project") setTimeout(celebrate, 700);
+        if (ev.kind === "job") talkHint(ev);
         if (ev.kind === "job" && ev.project === S.current && !ev.active) { if (S.live) dropLive(); settlePending(); renderLiveStatus(); }
         if (["job", "contract", "turn", "milestone_start", "skip", "guidance", "review"].includes(ev.kind) && ev.project === S.current) reload = true;
         if (["turn", "escalate", "guidance", "skip", "contract", "job", "review"].includes(ev.kind) && ev.project === S.current) stats = true;

@@ -486,6 +486,38 @@ class App:
 
         return events()
 
+    # --- talking to the agent ------------------------------------------------
+
+    def talk(self, name: str, text: str):
+        """Yields NDJSON-able events for a message to the project's agent. Mid-turn it
+        joins the agent's own conversation ({"type": "delivered"}); otherwise the
+        agent model answers from the run's transcript (see ask.py)."""
+        from .ask import ask
+
+        text = (text or "").strip()
+        if not text:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "write a message first")
+        path = self.project_path(name)
+        if not path.exists():
+            raise ApiError(HTTPStatus.NOT_FOUND, f"no project named {name!r}")
+        supervisor = self.job.supervisor if self._active_job_for(name) else None
+        if supervisor is not None and supervisor.interject(text):
+            return iter([{"type": "delivered"}])
+        with self._lock:
+            if "talk:" + name in self._chatting:
+                raise ApiError(HTTPStatus.CONFLICT, "the agent is still answering")
+            self._chatting.add("talk:" + name)
+
+        def events():
+            try:
+                yield {"type": "asking", "busy": supervisor is not None}
+                yield from ask(path, text, self.settings)
+            finally:
+                with self._lock:
+                    self._chatting.discard("talk:" + name)
+
+        return events()
+
     def cancel_planning(self, name: str) -> dict:
         """Forget a project that's still being planned. The model call can't be
         interrupted, so it finishes in the background and its plan is thrown away."""
@@ -936,6 +968,8 @@ def make_handler(app: App, token: str | None):
                         return self._json(HTTPStatus.OK, app.project(route[1]))
                     if method == "PUT":
                         return self._json(HTTPStatus.OK, app.save(route[1], self._body().get("contract") or {}))
+                if method == "POST" and len(route) == 3 and route[0] == "projects" and route[2] == "talk":
+                    return self._stream(app.talk(route[1], str(self._body().get("text", ""))))
                 if method == "POST" and len(route) == 3 and route[0] == "projects" and route[2] == "run":
                     return self._json(HTTPStatus.OK, app.start(route[1]))
                 if method == "GET" and len(route) == 3 and route[0] == "projects" and route[2] == "files":

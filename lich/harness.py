@@ -69,6 +69,10 @@ CHARS_PER_TOKEN = 3.2       # rough, for budgeting
 TRIM_TO = 0.65              # when over budget, drop old steps down to this share of it, so the
                             # prompt's start stays the same for many calls (Ollama reuses its cache)
 MAX_TEXT_NUDGES = 2         # replies without a tool call that get "keep going" inside one turn
+USER_NOTE = ("Message from the user, who is watching this run:\n\n{text}\n\n"
+             "Answer them briefly and honestly: what you are doing, what is going wrong and why, what you "
+             "are unsure of. Then carry on with the task unless they told you otherwise.")
+
 CONTINUE_NOTE = ("(Lich) You replied without calling a tool, so nothing happened. If the milestone is done "
                  "and its check passes, call finish. If you can't go on, call stuck. Otherwise make the next "
                  "tool call now.")
@@ -180,7 +184,8 @@ class LiteAgent:
 
 class LiteConversation:
     def __init__(self, agent: LiteAgent, tools: Tools, callbacks=(), max_iteration_per_run: int = 40,
-                 stuck_detection: bool = True, mount_point: str = "/workspace/project", gate=None):
+                 stuck_detection: bool = True, mount_point: str = "/workspace/project", gate=None,
+                 inbox: Callable[[], list[str]] | None = None):
         self.agent = agent
         self.tools = tools
         self.callbacks = list(callbacks)
@@ -202,6 +207,7 @@ class LiteConversation:
         self._recent: list[tuple[str, str]] = []  # (call, result) of the last steps, for stuck detection
         self.gate = gate  # usage.UsageGate: holds the agent while the user needs the computer
         self._cut_for_pause = False
+        self.inbox = inbox  # returns (and clears) messages the user typed to the agent mid-run
 
     # --- SDK-like API ---------------------------------------------------------
 
@@ -249,6 +255,7 @@ class LiteConversation:
             if self._stop.is_set():
                 self.state.execution_status = "paused"
                 return True
+            self._read_inbox()
             text, thinking, calls = self._ask_model()
             if not self._cut_for_pause or self._stop.is_set():
                 break
@@ -385,6 +392,12 @@ class LiteConversation:
         finally:
             gen.close()  # stops Ollama generating if we left early
         return text.strip(), thinking.strip(), calls
+
+    def _read_inbox(self) -> None:
+        """The user's messages arrive between steps (the page shows them already)."""
+        for note in (self.inbox() if self.inbox is not None else []):
+            self.messages.append({"role": "user", "content": USER_NOTE.format(text=note)})
+            self._nudges = 0  # a plain-text answer to them is fine: then it's reminded to go on
 
     def _hold(self) -> None:
         """Wait while the user needs the computer (returns at once if not, or on stop)."""
