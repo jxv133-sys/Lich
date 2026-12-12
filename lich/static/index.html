@@ -2344,7 +2344,7 @@ function renderStats() {
 // Did help help? After each consult, diagnosis or hint: did the milestone then pass
 // without more help? Plus every planning/review/rescue call and who answered it.
 function helpSection(st) {
-  const names = { consultant: "Consultant's fresh look", diagnosis: "Automatic diagnosis", hint: "Your hints" };
+  const names = { consultant: "Consultant's fresh look", takeover: "Consultant took over", diagnosis: "Automatic diagnosis", hint: "Your hints" };
   const h = st.help || {}, calls = st.model_calls || {};
   const rows = Object.entries(h).map(([k, v]) => el("tr", {},
     el("td", { text: names[k] || k }), el("td", { text: String(v.count) }),

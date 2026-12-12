@@ -19,6 +19,7 @@ TASKS = {
     "goal": "consult_goal",        # "shape with assist" on a new project
     "draft": "consult_draft",      # drafting one new milestone
     "ideas": "consult_ideas",      # the ideas chat
+    "takeover": "consult_takeover",  # work on a milestone itself after consult_takeover_after restarts
 }
 
 

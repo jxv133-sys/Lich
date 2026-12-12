@@ -149,3 +149,25 @@ def test_pausing_unloads_the_consultant_too(monkeypatch):
     gone.clear()
     usage.unload_models(Settings(model="small", ollama_url="http://a"))
     assert gone == [("http://a", "small")]
+
+
+def test_consultant_takes_over_after_two_restarts(tmp_path):
+    from lich.config import Settings
+    from lich.contract import Contract
+    from lich.harness import LiteAgent
+    from lich.log import RunLog
+    from lich.runner import Supervisor
+
+    c = Contract.from_dict({"goal": "g", "milestones": [{"title": "A", "check": "true"}]})
+    c.save(tmp_path)
+    s = Settings(model="small", ollama_url="http://a", consult_model="big", consult_url="http://b")
+    sup = Supervisor(s, tmp_path, c, RunLog(tmp_path, echo=False))
+    assert not sup._takeover_due(1) and sup._takeover_due(2)
+    big = sup._consultant_agent(LiteAgent(s))
+    assert (big.settings.model, big.settings.ollama_url) == ("big", "http://b")
+    assert s.model == "small"                       # the main settings are untouched
+    s.consult_takeover = False
+    assert not sup._takeover_due(5)
+    s.consult_takeover, s.consult_takeover_after = True, 0
+    assert not sup._takeover_due(5)
+    assert Supervisor(Settings(model="small"), tmp_path, c, RunLog(tmp_path, echo=False))._consultant_agent(LiteAgent(s)) is None

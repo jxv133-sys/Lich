@@ -229,6 +229,22 @@ class Supervisor:
         """One consultant-or-main-model call for planning, review, a rescue... (stats)."""
         self.log.event("model_call", milestone=self._milestone_n or None, **entry)
 
+    def _takeover_due(self, restarts: int) -> bool:
+        s = self.settings
+        after = int(s.consult_takeover_after or 0)
+        return after > 0 and restarts >= after and consult.uses(s, "takeover")
+
+    def _consultant_agent(self, main_agent):
+        """The agent, but running on the consultant model (None without one)."""
+        import dataclasses
+
+        who = consult.consultant(self.settings, "takeover")
+        if who is None:
+            return None
+        url, model, timeout = who
+        s = dataclasses.replace(main_agent.settings, ollama_url=url, model=model, llm_timeout=timeout)
+        return type(main_agent)(s, stream=main_agent.stream)
+
     def _consult_due(self, worked: float, done: int) -> bool:
         s = self.settings
         every = (s.consult_after_minutes or 0) * 60
@@ -708,6 +724,8 @@ class Supervisor:
         seen: set = set()  # (action, result) pairs this milestone, across conversations
         worked = 0.0      # seconds of agent + check time on this milestone (pauses excluded)
         consults = 0      # time-based consultant reviews so far
+        main_agent = agent
+        took_over = False  # the consultant works on this milestone itself (after consult_takeover_after restarts)
 
         while True:  # one iteration per conversation
             self.log.chat(
@@ -719,6 +737,16 @@ class Supervisor:
                 },
                 milestone=n,
             )
+            if not took_over and self._takeover_due(state.restarts):
+                agent = self._consultant_agent(main_agent) or agent
+                took_over = agent is not main_agent
+                if took_over:
+                    who = agent.settings.model
+                    self.log.event("takeover", n=n, model=who, restarts=state.restarts)
+                    self.log.say(f"Milestone {n} restarted {state.restarts} times: {who} (the consultant) works on it now.")
+                    self.log.chat({"role": "supervisor_note", "kind": "takeover", "model": who, "text":
+                                   f"{state.restarts} restarts on this milestone: handing it to {who}, the bigger "
+                                   "consultant model, until it passes. It's slower, so turns take longer."}, milestone=n)
             collector = TurnCollector(on_activity=self._activity)
             collector.seen = seen
             conversation = self._conversation_for(sandbox, agent, collector, milestone, baseline, files)

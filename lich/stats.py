@@ -265,12 +265,13 @@ def add_live(data: dict, live: dict | None) -> dict:
     return data
 
 
-HELP_KINDS = ("consultant", "diagnosis", "hint")
+HELP_KINDS = ("consultant", "takeover", "diagnosis", "hint")
 
 
 def help_outcomes(contract: Contract, records: list[dict]) -> list[dict]:
     """What happened after each bit of help a milestone got:
       consultant  the time-based fresh look (kind "consult")
+      takeover    the consultant working on the milestone itself
       diagnosis   a help request nobody answered, diagnosed automatically
       hint        your own hint
     result: "passed" (passed with no more help), "more help" (needed another
@@ -298,6 +299,8 @@ def help_outcomes(contract: Contract, records: list[dict]) -> list[dict]:
         kind = rec.get("kind")
         if kind == "consult" and not rec.get("error"):
             start("consultant", rec.get("n"))
+        elif kind == "takeover":
+            start("takeover", rec.get("n"))
         elif kind == "auto_resolve" and rec.get("outcome") == "guidance":
             auto_titles.add(rec.get("title"))
         elif kind == "guidance":

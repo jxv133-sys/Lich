@@ -28,6 +28,8 @@ consult_stuck = true     # a milestone past consult_after_minutes
 consult_goal = false     # "shape with assist"
 consult_draft = false    # drafting one milestone
 consult_ideas = false    # the ideas chat (slow from RAM)
+consult_takeover = true  # works on a milestone itself after consult_takeover_after restarts
+consult_takeover_after = 2
 # Stream the agent's output token by token so the web UI shows it as it's
 # written. Turn off if your Ollama version mishandles streaming with tools.
 stream = true

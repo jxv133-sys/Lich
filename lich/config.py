@@ -44,6 +44,8 @@ class Settings:
     consult_goal: bool = False
     consult_draft: bool = False
     consult_ideas: bool = False
+    consult_takeover: bool = True
+    consult_takeover_after: int = 2   # restarts on one milestone before the consultant works on it (0 = never)
     # Stream the model's output token by token, so the web UI can show it live.
     stream: bool = True
     # Rust/Python: a check that ran 0 tests, or passed because the agent skipped
