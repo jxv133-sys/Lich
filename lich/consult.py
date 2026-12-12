@@ -44,12 +44,56 @@ def pick(settings, task: str) -> tuple[str, str, int]:
     return consultant(settings, task) or (settings.ollama_url, settings.model, settings.llm_timeout)
 
 
+class Pausable:
+    """How a run lets model calls give way to you: `hold()` waits while paused,
+    `paused()` says a pause started, `check_stop()` raises when the run stops."""
+
+    def __init__(self, hold: Callable[[], None], paused: Callable[[], bool], check_stop: Callable[[], None]):
+        self.hold, self.paused, self.check_stop = hold, paused, check_stop
+
+
+def _call(fn, url, model, timeout, pause: Pausable | None, log):
+    """fn once, or, during a run, again after each pause: a pause cuts the call
+    short (Ollama stops, the model can be unloaded) and it's asked anew on resume.
+    A pause is never a failure, so it never falls back to the other model."""
+    from .planner import Interrupted, interruptible
+
+    if pause is None:
+        return fn(url, model, timeout)
+    while True:
+        pause.check_stop()
+        pause.hold()  # don't load a big model while you're using the computer
+        pause.check_stop()
+        stopped = []
+
+        def should_stop() -> bool:
+            if pause.paused():
+                return True
+            try:
+                pause.check_stop()
+            except BaseException:
+                stopped.append(True)
+                return True
+            return False
+
+        try:
+            with interruptible(should_stop):
+                return fn(url, model, timeout)
+        except Interrupted:
+            if stopped:
+                pause.check_stop()  # raises: the run stopped
+            if log:
+                log(f"Paused while {model} was answering: cancelled the call; it's asked again when you're done.")
+
+
 def ask(settings, fn: Callable[[str, str, int], T], log: Callable[[str], None] | None = None,
-        task: str | None = None, record: Callable[[dict], None] | None = None) -> tuple[T, str, float]:
+        task: str | None = None, record: Callable[[dict], None] | None = None,
+        pause: Pausable | None = None) -> tuple[T, str, float]:
     """fn(url, model, timeout) with the consultant (when it's on for `task`),
     falling back to the main model. Returns (result, the model that answered, seconds).
     `record` gets one dict per call: task, consultant (bool), model, seconds, ok,
-    fell_back (the consultant failed and the main model answered)."""
+    fell_back (the consultant failed and the main model answered).
+    `pause` (during a run): calls wait out pauses and are cut short by one."""
     def note(**entry):
         if record:
             try:
@@ -62,8 +106,10 @@ def ask(settings, fn: Callable[[str, str, int], T], log: Callable[[str], None] |
     if who is not None:
         started = time.monotonic()
         try:
-            out = fn(*who)
+            out = _call(fn, *who, pause, log)
         except Exception as exc:
+            if pause is not None:
+                pause.check_stop()  # the run stopping isn't the consultant failing: no fallback
             note(consultant=True, model=who[1], seconds=round(time.monotonic() - started), ok=False)
             fell_back = True
             if log:
@@ -74,7 +120,7 @@ def ask(settings, fn: Callable[[str, str, int], T], log: Callable[[str], None] |
             return out, who[1], secs
     started = time.monotonic()
     try:
-        out = fn(settings.ollama_url, settings.model, settings.llm_timeout)
+        out = _call(fn, settings.ollama_url, settings.model, settings.llm_timeout, pause, log)
     except Exception:
         note(consultant=False, model=settings.model, seconds=round(time.monotonic() - started), ok=False,
              fell_back=fell_back)

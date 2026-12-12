@@ -292,6 +292,24 @@ def unload_model(ollama_url: str, model: str) -> None:
         resp.read()
 
 
+def unload_models(settings) -> None:
+    """Free the main model and the consultant (if one is set) for you."""
+    from . import consult
+
+    models = [(settings.ollama_url, settings.model)]
+    who = consult.consultant(settings)
+    if who is not None and (who[0], who[1]) not in models:
+        models.append((who[0], who[1]))
+    errors = []
+    for url, model in models:
+        try:
+            unload_model(url, model)
+        except Exception as exc:
+            errors.append(f"{model}: {exc}")
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
 class UsageGate:
     """Watches the machine in a background thread and holds the agent while
     you're using it. `wait()` blocks while paused; `paused` is cheap to poll
@@ -443,5 +461,5 @@ def gate_for(settings, on_change=None, log=print, on_sample=None) -> UsageGate |
         log("Pause while you use the computer is off: Ollama runs on another machine. Run `lich pc` there "
             "and set windows_pc (Windows PC address) to it to turn it on.")
         return None
-    unload = (lambda: unload_model(settings.ollama_url, settings.model)) if settings.pause_unload else None
+    unload = (lambda: unload_models(settings)) if settings.pause_unload else None
     return UsageGate(settings, measure, on_change=on_change, unload=unload, on_sample=on_sample)

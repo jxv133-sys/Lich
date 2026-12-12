@@ -85,3 +85,67 @@ def test_every_call_is_recorded():
     consult.ask(s, fn, task="review", record=seen.append)
     assert [(e["model"], e["ok"], e.get("fell_back", False)) for e in seen] == [("big", False, False), ("small", True, True)]
     assert all(e["task"] == "review" for e in seen)
+
+
+def test_a_pause_cancels_the_call_and_asks_again_without_falling_back():
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from lich import consult
+    from lich.config import Settings
+    from lich.planner import _post_json
+
+    calls = []
+    release = threading.Event()
+
+    class Slow(BaseHTTPRequestHandler):
+        def do_POST(self):
+            calls.append(self.headers.get("Content-Length"))
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200); self.end_headers()
+            if len(calls) == 1:
+                release.wait(5)  # the first call "thinks" until the client goes away
+                return
+            self.wfile.write(b'{"message":{"content":"answer"},"done":true}\n')
+
+        def log_message(self, *a):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    s = Settings(model="small", consult_model="big", consult_url=url, ollama_url=url)
+
+    paused = {"on": False}
+    events = []
+
+    def hold():
+        if paused["on"]:
+            events.append("waited")
+            paused["on"] = False  # you stopped playing
+
+    def pause_soon():
+        import time
+        time.sleep(0.6)
+        paused["on"] = True
+
+    threading.Thread(target=pause_soon, daemon=True).start()
+    pause = consult.Pausable(hold=hold, paused=lambda: paused["on"], check_stop=lambda: None)
+    out, who, _ = consult.ask(s, lambda u, m, t: _post_json(u + "/api/chat", {"model": m}, t)["message"]["content"],
+                              task="review", pause=pause)
+    release.set(); srv.shutdown()
+    assert (out, who) == ("answer", "big")      # asked the consultant again, no fallback to "small"
+    assert events == ["waited"] and len(calls) == 2
+
+
+def test_pausing_unloads_the_consultant_too(monkeypatch):
+    from lich import usage
+    from lich.config import Settings
+
+    gone = []
+    monkeypatch.setattr(usage, "unload_model", lambda url, model: gone.append((url, model)))
+    usage.unload_models(Settings(model="small", ollama_url="http://a", consult_model="big", consult_url="http://b"))
+    assert gone == [("http://a", "small"), ("http://b", "big")]
+    gone.clear()
+    usage.unload_models(Settings(model="small", ollama_url="http://a"))
+    assert gone == [("http://a", "small")]

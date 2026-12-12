@@ -8,8 +8,11 @@ from __future__ import annotations
 
 from .ollama_opts import opts
 
+import contextlib
 import json
 import re
+import threading
+import time
 import urllib.request
 
 from .contract import Contract
@@ -112,15 +115,112 @@ Goal:
 Reply with JSON only."""
 
 
+class Interrupted(Exception):
+    """A model call was cancelled because the run paused (or stopped) mid-call."""
+
+
+_cancel = threading.local()
+
+
+@contextlib.contextmanager
+def interruptible(should_stop):
+    """Within this block (same thread), Ollama calls stream and give up as soon as
+    should_stop() is true: the connection is closed, which also stops Ollama
+    generating, and Interrupted is raised."""
+    before = getattr(_cancel, "check", None)
+    _cancel.check = should_stop
+    try:
+        yield
+    finally:
+        _cancel.check = before
+
+
+def _chunks(url: str, payload: dict, timeout: float):
+    """Ollama's streamed reply, chunk by chunk. Inside interruptible(), a helper
+    thread reads while this one polls should_stop(), so even the long silent part
+    (loading the model, reading a big prompt) can be cut short."""
+    data = json.dumps({**payload, "stream": True}).encode()
+    check = getattr(_cancel, "check", None)
+    if check is None:
+        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            for line in resp:
+                if line.strip():
+                    yield json.loads(line)
+        return
+    if check():
+        raise Interrupted()
+    import http.client
+    import queue
+    import socket
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    conn = cls(parts.hostname, parts.port, timeout=timeout)
+    lines: queue.Queue = queue.Queue()
+    done = object()
+
+    def read():
+        try:
+            conn.request("POST", parts.path or "/", body=data, headers={"Content-Type": "application/json"})
+            resp = conn.getresponse()
+            if resp.status >= 400:
+                raise RuntimeError(f"HTTP {resp.status}: {resp.read()[:300]!r}")
+            for line in resp:
+                lines.put(line)
+            lines.put(done)
+        except BaseException as exc:  # noqa: BLE001 - handed to the caller
+            lines.put(exc)
+
+    threading.Thread(target=read, name="ollama-call", daemon=True).start()
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            if check():
+                raise Interrupted()
+            try:
+                item = lines.get(timeout=0.5)
+            except queue.Empty:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"no answer within {timeout:.0f}s")
+                continue
+            if item is done:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            if item.strip():
+                yield json.loads(item)
+    finally:
+        try:  # closing the connection is what tells Ollama to stop
+            if conn.sock is not None:
+                conn.sock.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        conn.close()
+
+
 def _post_json(url: str, payload: dict, timeout: float) -> dict:
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode())
+    """One chat call's whole reply. Interruptible inside interruptible() (it streams then)."""
+    if getattr(_cancel, "check", None) is None:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return json.loads(resp.read().decode())
+    text, thinking = "", ""
+    for chunk in _chunks(url, payload, timeout):
+        if chunk.get("error"):
+            raise RuntimeError(chunk["error"])
+        msg = chunk.get("message") or {}
+        text += msg.get("content") or ""
+        thinking += msg.get("thinking") or ""
+        if chunk.get("done"):
+            break
+    return {"message": {"content": text, "thinking": thinking}}
 
 
 def model_loaded(ollama_url: str, model: str) -> bool | None:
@@ -138,31 +238,23 @@ def _stream_json(url: str, payload: dict, timeout: float, on_progress, every: fl
     """Like _post_json, but streams, reporting progress as it goes:
     on_progress({"phase": "loading"|"reading"|"writing", "delta": new text, "tokens": n}).
     on_progress may raise to cancel: closing the connection stops Ollama."""
-    import time
-
     base = url.rsplit("/api/", 1)[0]
     loaded = model_loaded(base, payload.get("model", ""))
     on_progress({"phase": {True: "reading", False: "loading"}.get(loaded, "waiting"), "delta": "", "tokens": 0})
-    req = urllib.request.Request(url, data=json.dumps({**payload, "stream": True}).encode(),
-                                 headers={"Content-Type": "application/json"}, method="POST")
     text, pending, tokens, last, phase = "", "", 0, 0.0, ""
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        for line in resp:
-            if not line.strip():
-                continue
-            chunk = json.loads(line)
-            if chunk.get("error"):
-                raise RuntimeError(chunk["error"])
-            piece = (chunk.get("message") or {}).get("content") or ""
-            if piece:
-                text += piece; pending += piece; tokens += 1
-            now = time.monotonic()
-            if (pending and (now - last >= every or not phase)) or chunk.get("done"):
-                phase = "writing"
-                on_progress({"phase": "writing", "delta": pending, "tokens": int(chunk.get("eval_count") or tokens)})
-                pending, last = "", now
-            if chunk.get("done"):
-                break
+    for chunk in _chunks(url, payload, timeout):
+        if chunk.get("error"):
+            raise RuntimeError(chunk["error"])
+        piece = (chunk.get("message") or {}).get("content") or ""
+        if piece:
+            text += piece; pending += piece; tokens += 1
+        now = time.monotonic()
+        if (pending and (now - last >= every or not phase)) or chunk.get("done"):
+            phase = "writing"
+            on_progress({"phase": "writing", "delta": pending, "tokens": int(chunk.get("eval_count") or tokens)})
+            pending, last = "", now
+        if chunk.get("done"):
+            break
     return {"message": {"content": text}}
 
 

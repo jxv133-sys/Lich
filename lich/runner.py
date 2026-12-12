@@ -219,6 +219,11 @@ class Supervisor:
         output = (before.output.rstrip() + "\n" if before.output.strip() else "") + f"--- on Windows: {command}\n{res.output}"
         return CheckResult(res.passed, res.exit_code, output, before.seconds + res.seconds, infra=res.infra)
 
+    def _pausable(self) -> consult.Pausable:
+        """Consult/review calls give way to you like the agent does (see consult._call)."""
+        return consult.Pausable(hold=self._hold, check_stop=self._check_stop,
+                                paused=lambda: self.gate is not None and self.gate.paused)
+
     def _record_call(self, entry: dict) -> None:
         """One consultant-or-main-model call for planning, review, a rescue... (stats)."""
         self.log.event("model_call", milestone=self._milestone_n or None, **entry)
@@ -250,7 +255,9 @@ class Supervisor:
                 tree=tree, sources=sources)
             self._hold()
             found, model, secs = consult.ask(
-                s, lambda url, mdl, timeout: rescue.ask_rescuer(prompt, url, mdl, timeout), log=self.log.say, task="stuck", record=self._record_call)
+                s, lambda url, mdl, timeout: rescue.ask_rescuer(prompt, url, mdl, timeout), log=self.log.say, task="stuck", record=self._record_call, pause=self._pausable())
+        except Quit:
+            raise
         except Exception as exc:
             self.log.event("consult", n=n, attempt=attempt, error=f"{type(exc).__name__}: {exc}"[:500])
             self.log.say(f"The consult failed ({type(exc).__name__}); carrying on as before.")
@@ -574,7 +581,7 @@ class Supervisor:
 
             found, who, secs = consult.ask(
                 s, lambda url, model, timeout: review.ask_reviewer(prompt, url, model, timeout, on_progress=progress),
-                log=self.log.say, task="review", record=self._record_call)
+                log=self.log.say, task="review", record=self._record_call, pause=self._pausable())
             requirements += found
             self.log.say(f"The review's requirements came from {who} ({_mins(secs)}).")
             self._review_chat("requirements", model=who, seconds=round(secs), found=len(found),
@@ -949,8 +956,10 @@ class Supervisor:
                 tree=tree, sources=sources)
             found, who, secs = consult.ask(
                 self.settings, lambda url, model, timeout: rescue.ask_rescuer(prompt, url, model, timeout), log=self.log.say,
-                task="rescue", record=self._record_call)
+                task="rescue", record=self._record_call, pause=self._pausable())
             self.log.say(f"Diagnosis by {who} ({_mins(secs)}).")
+        except Quit:
+            raise
         except Exception as exc:  # the model is down or answered nonsense: still don't sit idle
             self.log.event("auto_resolve", title=milestone.title, outcome="fallback", error=f"{type(exc).__name__}: {exc}")
             found = rescue.Rescue(
