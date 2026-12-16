@@ -151,3 +151,12 @@ def test_describe_reports_added_removed_changed():
     after = {"/usr/local/bin/x|l|/new", "/app|l|/workspace/project"}
     assert describe(before, after) == ["added /app (symlink -> /workspace/project)", "removed /opt/a",
                                        "changed /usr/local/bin/x (l -> /old became l -> /new)"]
+
+
+def test_docker_sandbox_gets_resource_limits():
+    from lich.backends import DockerBackend
+
+    args = DockerBackend("img", "/p", memory="8g", pids=4096, cpus=2.5).limit_args()
+    assert args[args.index("--memory") + 1] == "8g" and args[args.index("--memory-swap") + 1] == "8g"
+    assert args[args.index("--pids-limit") + 1] == "4096" and args[args.index("--cpus") + 1] == "2.5"
+    assert DockerBackend("img", "/p").limit_args() == ["--security-opt", "no-new-privileges"]

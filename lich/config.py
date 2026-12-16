@@ -67,6 +67,11 @@ class Settings:
     # isolation; development only).
     backend: str = "wsl" if sys.platform == "win32" else "docker"
     sandbox_image: str = "lich-sandbox:latest"
+    # Limits for the docker sandbox, so a runaway build or a fork bomb can't take
+    # the whole machine down. "" / 0 = no limit.
+    sandbox_memory: str = "8g"   # docker --memory (swap capped to the same)
+    sandbox_pids: int = 4096     # docker --pids-limit
+    sandbox_cpus: float = 0      # docker --cpus
     wsl_distro: str = "lich-sandbox"
     wsl_user: str = "agent"
     wsl_projects_mount: str = "/lich/projects"  # where the sandbox's /etc/fstab mounts the projects folder

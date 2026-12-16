@@ -59,6 +59,10 @@ loop_guard = true
 # Default: "wsl" on Windows, "docker" everywhere else.
 # backend = "docker"
 sandbox_image = "lich-sandbox:latest"
+# Limits for the docker sandbox ("" / 0 = none): memory, processes, CPU cores.
+sandbox_memory = "8g"
+sandbox_pids = 4096
+sandbox_cpus = 0
 wsl_distro = "lich-sandbox"
 wsl_user = "agent"
 wsl_projects_mount = "/lich/projects"

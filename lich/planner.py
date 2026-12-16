@@ -52,6 +52,11 @@ CHECK_RULES = """Rules for checks (they are run after EVERY step, many times, in
   `cargo test test_add 2>&1 | tee /dev/stderr | grep -Eq 'test result: ok\\. [1-9]'`
   Do not use `--exact` (tests inside `mod tests` would not match).
   pytest needs no grep: `python -m pytest tests/test_add.py -q` already fails if nothing ran.
+- When a check parses a program's output (JSON, exact lines), run the built binary
+  directly after building it (`cargo build --release && ./target/release/app report | python3 -c
+  'import json,sys; json.load(sys.stdin)'`),
+  never `cargo run ... 2>&1 | parser`: build tools print progress on stderr, and merging
+  it in breaks the parse for reasons that have nothing to do with the program.
 - No user input, no server left running, no GUI.
 - Rust: unit tests in `#[cfg(test)] mod tests`; for command-line behaviour, integration
   tests in `tests/*.rs` that run the real binary with

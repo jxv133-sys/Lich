@@ -19,6 +19,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -85,12 +86,24 @@ class DockerBackend:
 
     name = "docker"
 
-    def __init__(self, image: str, host_project: str, mount_point: str = DOCKER_MOUNT, docker: str = "docker"):
+    def __init__(self, image: str, host_project: str, mount_point: str = DOCKER_MOUNT, docker: str = "docker",
+                 memory: str = "", pids: int = 0, cpus: float = 0):
         self.image, self.host_project, self.mount_point, self.docker = image, host_project, mount_point, docker
+        self.memory, self.pids, self.cpus = str(memory or "").strip(), int(pids or 0), float(cpus or 0)
         self.container = f"lich-sandbox-{secrets.token_hex(4)}"
 
+    def limit_args(self) -> list[str]:
+        args = ["--security-opt", "no-new-privileges"]
+        if self.memory:
+            args += ["--memory", self.memory, "--memory-swap", self.memory]
+        if self.pids > 0:
+            args += ["--pids-limit", str(self.pids)]
+        if self.cpus > 0:
+            args += ["--cpus", f"{self.cpus:g}"]
+        return args
+
     def __enter__(self):
-        res = _run([self.docker, "run", "-d", "--rm", "--name", self.container, "--init",
+        res = _run([self.docker, "run", "-d", "--rm", "--name", self.container, "--init", *self.limit_args(),
                     "-e", "PIP_BREAK_SYSTEM_PACKAGES=1",  # a throwaway container: let `pip install` just work
                     "-v", f"{self.host_project}:{self.mount_point}", "-w", self.mount_point,
                     self.image, "sleep", "infinity"], 600)
@@ -106,10 +119,17 @@ class DockerBackend:
     def execute_command(self, command: str, cwd=None, timeout=None) -> Result:
         # `timeout` inside the container kills the command itself, not just our docker client.
         inner = ["timeout", "-k", "5", str(int(timeout))] if timeout else []
+        started = time.monotonic()
         res = _run([self.docker, "exec", self.container, *inner, "bash", "-c", command],
                    (timeout + 30) if timeout else None)
-        if timeout and res.exit_code in (124, 137) and not res.timeout_occurred:
+        ran = time.monotonic() - started
+        if timeout and not res.timeout_occurred and (res.exit_code == 124 or (res.exit_code == 137 and ran >= timeout)):
             res.timeout_occurred = True
+        elif res.exit_code == 137 and self.memory:
+            # Killed well before the timeout: almost always the memory limit.
+            res.stderr = (res.stderr or "") + (f"\n[killed (exit 137) after {ran:.0f}s: most likely out of memory; the "
+                                               f"sandbox has a {self.memory} limit (sandbox_memory). Use fewer parallel "
+                                               "jobs (e.g. cargo build -j2, make -j2) or less memory.]")
         return res
 
 
@@ -168,7 +188,9 @@ def open_backend(settings, project_dir: Path, host_path=lambda p: p):
     if kind == "docker":
         if shutil.which("docker") is None:
             raise RuntimeError("backend = \"docker\" but the docker command isn't available here")
-        return DockerBackend(settings.sandbox_image, host_path(str(project_dir)))
+        return DockerBackend(settings.sandbox_image, host_path(str(project_dir)),
+                             memory=getattr(settings, "sandbox_memory", ""), pids=getattr(settings, "sandbox_pids", 0),
+                             cpus=getattr(settings, "sandbox_cpus", 0))
     if kind == "wsl":
         return WSLBackend(settings.wsl_distro, settings.wsl_user,
                           wsl_mount_point(project_dir, settings.wsl_projects_mount),
