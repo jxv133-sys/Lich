@@ -45,6 +45,9 @@ You work with tools, one small step at a time:
 - symbols: where a function or type is defined (with its signature) and where it is used.
 - diff: what you changed since this milestone began. revert: put one file back as it was. When a line of
   fixes made things worse, revert and try a different approach instead of patching on top.
+- docs: a library's documentation from its installed source (e.g. `serde_json::from_str`, `json.loads`).
+  When you're unsure of an API's name or signature, look it up instead of guessing; fetch_url (if offered)
+  reads a public web page for what docs can't answer.
 - run_check: the check that decides whether this milestone is done.
 - finish: when the check passes. stuck: when several different approaches failed and you have no new idea.
 

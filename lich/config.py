@@ -54,6 +54,7 @@ class Settings:
     # Ideas chat: may it fetch public web pages? And Ollama's `think` option for
     # it (None = the model's default; false = faster answers from thinking models).
     chat_web: bool = True
+    agent_web: bool = True       # the coding agent may read public web pages (fetch_url)
     chat_think: bool | None = None
     # Cut off a reply that keeps repeating itself mid-generation (needs stream).
     loop_guard: bool = True

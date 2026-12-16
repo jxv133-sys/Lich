@@ -63,6 +63,8 @@ sandbox_image = "lich-sandbox:latest"
 sandbox_memory = "8g"
 sandbox_pids = 4096
 sandbox_cpus = 0
+# The coding agent may read public web pages (fetch_url; never your network).
+agent_web = true
 wsl_distro = "lich-sandbox"
 wsl_user = "agent"
 wsl_projects_mount = "/lich/projects"

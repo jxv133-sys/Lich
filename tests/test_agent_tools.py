@@ -108,3 +108,28 @@ def test_python_diagnostics_finds_syntax_errors(proj):
     assert "bad.py" in out and "SyntaxError" in out
     (proj / "bad.py").write_text("x = 1\n")
     assert "No syntax errors" in tools(proj).call("diagnostics", {}).text
+
+
+def test_docs_reads_a_crate_from_the_cargo_registry(proj, tmp_path, monkeypatch):
+    src = tmp_path / "cargo" / "registry" / "src" / "index.crates.io-x" / "tiny-json-1.2.0" / "src"
+    src.mkdir(parents=True)
+    (src / "lib.rs").write_text("//! Tiny JSON.\n\n/// Parse a string.\n/// Returns an error on bad input.\npub fn from_str(s: &str) -> Result<Value, Error> {\n    todo!()\n}\n")
+    (src.parent / "README.md").write_text("# tiny-json\nA small parser.\n")
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo"))
+    (proj / "Cargo.toml").write_text("[package]\nname='x'\n")
+    t = tools(proj)
+    item = t.call("docs", {"name": "tiny_json::from_str"}).text
+    assert "tiny-json-1.2.0" in item and "Parse a string." in item and "pub fn from_str" in item
+    whole = t.call("docs", {"name": "tiny_json"}).text
+    assert "A small parser." in whole and "Tiny JSON." in whole
+    missing = t.call("docs", {"name": "nope"})
+    assert "cargo fetch" in missing.text and missing.exit_code != 0
+    assert t.call("docs", {"name": "x; rm -rf /"}).error
+
+
+def test_docs_for_python_and_fetch_url_only_when_allowed(proj):
+    out = tools(proj).call("docs", {"name": "json.loads", "lang": "python"}).text
+    assert "loads" in out and "JSON" in out
+    assert "fetch_url" not in tools(proj).names() and "fetch_url" in tools(proj, web=True).names()
+    blocked = tools(proj, web=True).call("fetch_url", {"url": "http://127.0.0.1:1/"})
+    assert blocked.error and "private network" in blocked.text

@@ -722,7 +722,7 @@ class Supervisor:
         s = self.settings
         tools = Tools(self.project_dir, sandbox, sandbox.mount_point,
                       check=lambda: self._check(sandbox, milestone.check, baseline), max_timeout=s.check_timeout,
-                      baseline=files, windows=self._windows_runner())
+                      baseline=files, windows=self._windows_runner(), web=getattr(s, "agent_web", False))
         return LiteConversation(agent, tools, callbacks=[collector.on_event], gate=self.gate,
                                 max_iteration_per_run=s.iterations_per_turn, mount_point=sandbox.mount_point,
                                 inbox=self._take_inbox)

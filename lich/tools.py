@@ -10,6 +10,8 @@
     symbols(name)                       where a function/type is defined and used
     diff(path?) / revert(path)          changes since the milestone began; undo one file's
     run_windows(command)                a command on the user's Windows PC (when one is set up)
+    docs(name)                          docs of a library/package/function installed in the sandbox
+    fetch_url(url)                      a public web page as text (when agent_web is on)
     finish(summary) / stuck(tried, found, need)   end the turn
 
 Files are read and written in the project folder directly (it is the same
@@ -37,6 +39,50 @@ READ_LINES = 300         # lines per read_file call
 READ_CHARS = 20_000
 SEARCH_HITS = 60
 RUN_TIMEOUT = 300
+DOCS_OUTPUT = 6000
+WEB_OUTPUT = 6000
+
+# Finds the docs for `$1` in the sandbox: Rust crates in the cargo registry (the
+# doc comments above an item, or the crate's README and top-level docs), Python
+# through pydoc, npm packages from node_modules, Go through `go doc`.
+DOCS_SCRIPT = r"""
+name="$1"; lang="$2"
+if [ -z "$lang" ]; then
+  if [ -f Cargo.toml ]; then lang=rust; elif [ -f package.json ]; then lang=node; elif [ -f go.mod ]; then lang=go; else lang=python; fi
+fi
+case "$lang" in
+rust)
+  crate="${name%%::*}"; item=""; [ "$crate" != "$name" ] && item="${name##*::}"
+  reg="${CARGO_HOME:-$HOME/.cargo}/registry/src"
+  dir=$(ls -d "$reg"/*/"$crate"-[0-9]* "$reg"/*/"${crate//_/-}"-[0-9]* 2>/dev/null | sort -V | tail -1)
+  if [ -z "$dir" ]; then
+    case "$crate" in std|core|alloc) echo "std docs: run \`rustup doc --path\` or read the source under \$(rustc --print sysroot)/lib/rustlib/src (if rust-src is installed)";; esac
+    echo "crate '$crate' is not in the cargo registry here. Add it to Cargo.toml and run \`cargo fetch\` first."; exit 1
+  fi
+  echo "# $(basename "$dir")"
+  if [ -n "$item" ]; then
+    grep -rn -B12 -A3 -E "pub (async )?(unsafe )?(fn|struct|enum|trait|type|const|static|mod) +$item\b|macro_rules! +$item\b" "$dir/src" 2>/dev/null | head -150 \
+      || { echo "'$item' not found in $(basename "$dir")/src. Public items:"; grep -rhoE "pub (fn|struct|enum|trait) +[A-Za-z_0-9]+" "$dir/src" | sort -u | head -80; }
+  else
+    for f in "$dir"/README*; do [ -f "$f" ] && { head -80 "$f"; break; }; done
+    echo; echo "## top-level docs"; grep -h '^//!' "$dir/src/lib.rs" 2>/dev/null | head -60
+    echo; echo "## public items in lib.rs"; grep -hoE "pub (fn|struct|enum|trait|mod|use) +[A-Za-z_0-9:{}, ]+" "$dir/src/lib.rs" 2>/dev/null | head -60
+  fi ;;
+python)
+  python3 -c 'import pydoc,sys
+try:
+    print(pydoc.render_doc(sys.argv[1], renderer=pydoc.plaintext))
+except Exception as e:
+    print(f"no Python docs for {sys.argv[1]!r}: {e}. Is it installed (pip install ...)?"); sys.exit(1)' "$name" ;;
+node)
+  pkg="${name%%.*}"; d="node_modules/$pkg"
+  [ -d "$d" ] || { echo "no node_modules/$pkg here: npm install it first"; exit 1; }
+  for f in "$d"/README*; do [ -f "$f" ] && { head -120 "$f"; break; }; done
+  t=$(ls "$d"/index.d.ts "$d"/*.d.ts 2>/dev/null | head -1); [ -n "$t" ] && { echo; echo "## $t"; head -120 "$t"; } ;;
+go) go doc "$name" 2>&1 | head -200 ;;
+*) echo "unknown language '$lang' (rust, python, node or go)"; exit 1 ;;
+esac
+"""
 
 TOOL_SPECS = [
     ("run", "Run a shell command (bash) in the project folder, in a fresh shell, the same way the check runs. "
@@ -81,6 +127,15 @@ TOOL_SPECS = [
      {"command": ("string", "e.g. `target\\x86_64-pc-windows-gnu\\debug\\todo.exe list`"),
       "timeout": ("integer", f"Optional seconds before it is stopped (default {RUN_TIMEOUT})")},
      ["command"]),
+    ("docs", "Look up the documentation of a library, package or function installed in the sandbox, from its "
+             "source (Rust crates in the cargo registry, Python via pydoc, npm packages, Go). Check an API here "
+             "instead of guessing its signature.",
+     {"name": ("string", "e.g. `serde_json`, `serde_json::from_str`, `json.loads`, `express`"),
+      "lang": ("string", "Optional: rust, python, node or go (default: from the project's files)")}, ["name"]),
+    ("fetch_url", "Read a public web page as plain text (docs, an error message's explanation, a spec). "
+                  "Only for what docs can't answer; the sandbox's own tools come first.",
+     {"url": ("string", "An http(s) URL, e.g. https://docs.rs/serde_json/latest/serde_json/fn.from_str.html")},
+     ["url"]),
     ("finish", "Call when the check passes and the milestone is done.",
      {"summary": ("string", "One line: what you did")}, ["summary"]),
     ("stuck", "Call when several different approaches failed and you have no new idea. The user will help.",
@@ -125,7 +180,7 @@ class Tools:
     def __init__(self, project_dir: Path, sandbox=None, mount_point: str = "/workspace/project",
                  check: Callable[[], object] | None = None, max_timeout: int = 900,
                  baseline: dict[str, bytes] | None = None,
-                 windows: Callable[[str, int], object] | None = None):
+                 windows: Callable[[str, int], object] | None = None, web: bool = False):
         """`baseline`: the project's files when the milestone began (take_baseline), for diff/revert.
         `windows`: runs a command on the Windows PC (command, timeout) -> CheckResult; None = no PC."""
         self.root = Path(project_dir).resolve()
@@ -135,6 +190,7 @@ class Tools:
         self.max_timeout = max_timeout
         self.baseline = baseline
         self.windows = windows
+        self.web = web
 
     def names(self) -> list[str]:
         """The tools this conversation offers (run_windows only with a Windows PC, diff/revert only with a baseline)."""
@@ -143,6 +199,8 @@ class Tools:
             if name == "run_windows" and self.windows is None:
                 continue
             if name in ("diff", "revert") and self.baseline is None:
+                continue
+            if name == "fetch_url" and not self.web:
                 continue
             out.append(name)
         return out
@@ -363,6 +421,32 @@ class Tools:
                                   "runs: use run_check or run the tests.)", 0)
             return ToolResult(cut_middle(out, RUN_OUTPUT), res.exit_code)
         return ToolResult("No Cargo.toml or Python files: nothing to build. Use run for other build tools.")
+
+    # --- looking things up ------------------------------------------------------
+
+    def t_docs(self, name: str, lang: str = "") -> ToolResult:
+        if self.sandbox is None:
+            raise _ToolError("no sandbox to look in")
+        name, lang = str(name or "").strip(), str(lang or "").strip().lower()
+        if not name or not re.fullmatch(r"[A-Za-z0-9_.:@/\-]+", name):
+            raise _ToolError("give a library or item name like `serde_json::from_str` or `json.loads`")
+        if lang and lang not in ("rust", "python", "node", "go"):
+            raise _ToolError("lang must be rust, python, node or go")
+        import shlex
+
+        cmd = f"bash -c {shlex.quote(DOCS_SCRIPT)} docs {shlex.quote(name)} {shlex.quote(lang)}"
+        res = self.sandbox.run(cmd, 60, keep=None)
+        if getattr(res, "infra", ""):
+            return ToolResult(f"error: the sandbox could not look it up: {res.infra}", -1, error=True)
+        out = (res.output or "").strip() or "(nothing found)"
+        return ToolResult(cut_middle(out, DOCS_OUTPUT), res.exit_code)
+
+    def t_fetch_url(self, url: str) -> ToolResult:
+        from .ideas import fetch_url
+
+        text = fetch_url(str(url or ""))
+        failed = text.startswith("error:")
+        return ToolResult(cut_middle(text, WEB_OUTPUT), 1 if failed else 0, error=failed)
 
     # --- symbols ----------------------------------------------------------------
 

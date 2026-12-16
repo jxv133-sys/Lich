@@ -92,6 +92,9 @@ SCHEMA: list[dict] = [
               "no isolation (development only)."),
     dict(key="sandbox_image", group="Sandbox", label="Sandbox image (docker)", type="str",
          help="Docker image the agent's commands run in; build it from Dockerfile.sandbox."),
+    dict(key="agent_web", group="Sandbox", label="Agent may read web pages", type="bool",
+         help="Gives the coding agent a fetch_url tool for public pages (docs, error explanations). "
+              "Never addresses on your network."),
     dict(key="sandbox_memory", group="Sandbox", label="Sandbox memory limit (docker)", type="str",
          help="Most memory the sandbox may use, e.g. 8g. Keeps a runaway build from freezing the machine. Empty = no limit."),
     dict(key="sandbox_pids", group="Sandbox", label="Sandbox process limit (docker)", type="int",
